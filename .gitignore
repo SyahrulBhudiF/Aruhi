@@ -1,0 +1,8 @@
+node_modules
+.turbo
+.alchemy
+.wrangler
+.dev.vars
+dist
+.amp
+.env

@@ -1,0 +1,17 @@
+{
+  "name": "content-management",
+  "private": true,
+  "packageManager": "pnpm@12.0.0",
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "dev": "turbo run dev --filter=@cm/bot",
+    "plan": "turbo run plan --filter=@cm/bot",
+    "deploy": "turbo run deploy --filter=@cm/bot"
+  },
+  "devDependencies": {
+    "turbo": "^2.11.13",
+    "typescript": "^5.9.3"
+  }
+}

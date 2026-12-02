@@ -1,0 +1,10 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "tasks": {
+    "typecheck": { "dependsOn": ["^typecheck"] },
+    "test": { "dependsOn": ["^typecheck"] },
+    "dev": { "cache": false, "persistent": true, "envMode": "loose" },
+    "plan": { "cache": false, "envMode": "loose" },
+    "deploy": { "cache": false, "envMode": "loose" }
+  }
+}
