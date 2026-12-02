@@ -20,5 +20,6 @@ export const download = Effect.fn("download")(function* (url: string) {
       Effect.mapError((e) => new DownloadError({ message: e.message })),
     ),
   )
-  return { bytes, contentType: (response.headers["content-type"] ?? "").split(";")[0]! }
+  const contentType = (response.headers["content-type"] ?? "").split(";")[0] ?? ""
+  return { bytes, contentType }
 })

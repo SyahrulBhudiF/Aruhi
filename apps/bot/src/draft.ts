@@ -1,13 +1,19 @@
 import { Discord, UI } from "dfx"
 import { platformLabel, type Platform } from "./accounts.ts"
 
-/** Reads the selected platforms out of a `toggle:…` or `publish:…` custom id. */
+/** Reads the selected platforms out of a `toggle:<platform>:<list>` or `publish:<list>` custom id. */
 export const selectionOf = (customId: string): ReadonlyArray<Platform> => {
-  const list = customId.split(":")[2] ?? ""
+  const [, first, third] = customId.split(":")
+  const list = third ?? first ?? ""
   return list
     .split(",")
     .filter((p): p is Platform => p === "linkedin" || p === "instagram")
 }
+
+type DraftMessage = Discord.APIMessageComponentInteraction["message"]
+
+/** The user who ran `/post`, from the message the buttons are attached to. */
+export const draftOwner = (message: DraftMessage) => message.interaction_metadata?.user?.id
 
 export const draftFooter = (selected: ReadonlyArray<Platform>): string =>
   selected.length === 0

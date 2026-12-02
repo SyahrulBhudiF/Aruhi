@@ -1,13 +1,9 @@
 import { Effect, Result } from "effect"
 import { type Discord, Ix } from "dfx"
-import { connectedPlatforms, loadAccount, type Platform } from "../accounts.ts"
-import { draftComponents, draftFooter, selectionOf } from "../draft.ts"
+import { connectedPlatforms, loadAccount } from "../accounts.ts"
+import { draftComponents, draftFooter, draftOwner, selectionOf } from "../draft.ts"
 import { Env } from "../env.ts"
 import { UPDATE_MESSAGE, say, userId } from "../responses.ts"
-
-type DraftMessage = Discord.APIMessageComponentInteraction["message"]
-
-const draftOwner = (message: DraftMessage) => message.interaction_metadata?.user?.id
 
 export const toggle = Ix.messageComponent(
   (customId) => customId.startsWith("toggle:"),
@@ -19,7 +15,7 @@ export const toggle = Ix.messageComponent(
     if (!owner) return say("Could not read the draft owner.")
     if (clicker !== owner) return say("This draft belongs to someone else. Run /post yourself.")
 
-    const platform = interaction.data.custom_id.split(":")[1] as Platform
+    const platform = interaction.data.custom_id.split(":")[1]
     if (platform !== "linkedin" && platform !== "instagram") return say("Unknown platform.")
 
     const embed = interaction.message.embeds[0]

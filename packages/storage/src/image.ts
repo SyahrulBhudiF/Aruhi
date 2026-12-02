@@ -34,7 +34,9 @@ export const hostImage = Effect.fn("hostImage")(function* (
   let jpeg = bytes
   if (contentType !== "image/jpeg") {
     jpeg = yield* attempt("Could not convert the image to JPEG", async () => {
-      const out = await env.IMAGES.input(new Response(bytes.slice()).body!).output({
+      const body = new Response(bytes.slice()).body
+      if (!body) throw new Error("The uploaded file has no body")
+      const out = await env.IMAGES.input(body).output({
         format: "image/jpeg",
         quality: 90,
       })

@@ -4,15 +4,11 @@ import { DiscordREST, type Discord, Ix } from "dfx"
 import { describeResult, publishAll } from "@cm/core"
 import { deleteImage, hostImage } from "@cm/storage"
 import { connectedPlatforms, loadAccount } from "../accounts.ts"
-import { selectionOf } from "../draft.ts"
+import { draftOwner, selectionOf } from "../draft.ts"
 import { download } from "../download.ts"
 import { Background, Env } from "../env.ts"
 import { makePublishers } from "../publishers.ts"
 import { UPDATE_MESSAGE, say, userId } from "../responses.ts"
-
-/** The user who ran `/post`, from the message the buttons are attached to. */
-type DraftMessage = Discord.APIMessageComponentInteraction["message"]
-const draftOwner = (message: DraftMessage) => message.interaction_metadata?.user?.id
 
 /** Reads the draft back from the preview message, so the bot keeps no state. */
 const draftOf = (i: Discord.APIMessageComponentInteraction) => {
@@ -23,7 +19,7 @@ const draftOf = (i: Discord.APIMessageComponentInteraction) => {
 }
 
 export const publish = Ix.messageComponent(
-  (customId) => customId.startsWith("publish:"),
+  (customId) => customId === "publish" || customId.startsWith("publish:"),
   Effect.gen(function* () {
     const env = yield* Env
     const interaction = (yield* Ix.Interaction) as Discord.APIMessageComponentInteraction
@@ -37,7 +33,12 @@ export const publish = Ix.messageComponent(
     const platforms = connectedPlatforms(account)
     if (platforms.length === 0)
       return say("Connect an account first: `/account connect platform:LinkedIn token:…`.")
-    const chosen = platforms.filter((p) => selectionOf(interaction.data.custom_id).includes(p))
+    // Drafts created before the platform toggles have a plain `publish` button.
+    const selection =
+      interaction.data.custom_id === "publish"
+        ? platforms
+        : selectionOf(interaction.data.custom_id)
+    const chosen = platforms.filter((p) => selection.includes(p))
     if (chosen.length === 0) return say("Pick at least one platform first.")
     const draft = draftOf(interaction)
     if (!draft) return say("This draft is incomplete. Run /post again.")
@@ -50,7 +51,10 @@ export const publish = Ix.messageComponent(
         .updateOriginalWebhookMessage(env.DISCORD_APPLICATION_ID, interaction.token, {
           payload: { content, embeds: [], components: [] },
         })
-        .pipe(Effect.ignore)
+        .pipe(
+          Effect.tapError((e) => Effect.logError("Could not update the draft message", e)),
+          Effect.ignore,
+        )
 
     background.run(
       Effect.gen(function* () {

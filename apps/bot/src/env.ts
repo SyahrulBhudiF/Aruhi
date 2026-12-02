@@ -1,4 +1,4 @@
-import { Context } from "effect"
+import { Context, type Effect } from "effect"
 import type { StorageEnv } from "@cm/storage"
 
 /** Worker bindings and secrets. They are declared in `alchemy.run.ts` and read from `apps/bot/.env`. */
@@ -17,5 +17,5 @@ export class Env extends Context.Service<Env, WorkerEnv>()("cm/Env") {}
 /** Lets a handler answer Discord now and keep working afterwards (`ctx.waitUntil`). */
 export class Background extends Context.Service<
   Background,
-  { readonly run: (work: import("effect").Effect.Effect<void>) => void }
+  { readonly run: (work: Effect.Effect<void>) => void }
 >()("cm/Background") {}
