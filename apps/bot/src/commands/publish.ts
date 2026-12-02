@@ -1,0 +1,71 @@
+import { Effect } from "effect"
+import * as HttpClient from "effect/http/HttpClient"
+import { DiscordREST, type Discord, Ix } from "dfx"
+import { describeResult, publishAll } from "@cm/core"
+import { hostImage } from "@cm/storage"
+import { connectedPlatforms, loadAccount } from "../accounts.ts"
+import { download } from "../download.ts"
+import { Background, Env } from "../env.ts"
+import { makePublishers } from "../publishers.ts"
+import { UPDATE_MESSAGE, say, userId } from "../responses.ts"
+
+/** The user who ran `/post`, from the message the buttons are attached to. */
+type DraftMessage = Discord.APIMessageComponentInteraction["message"]
+const draftOwner = (message: DraftMessage) => message.interaction_metadata?.user?.id
+
+/** Reads the draft back from the preview message, so the bot keeps no state. */
+const draftOf = (i: Discord.APIMessageComponentInteraction) => {
+  const embed = i.message.embeds[0]
+  return embed?.description && embed.image?.url
+    ? { text: embed.description, imageUrl: embed.image.url }
+    : undefined
+}
+
+export const publish = Ix.messageComponent(
+  Ix.id("publish"),
+  Effect.gen(function* () {
+    const env = yield* Env
+    const interaction = (yield* Ix.Interaction) as Discord.APIMessageComponentInteraction
+    const clicker = userId(interaction)
+    const owner = draftOwner(interaction.message) ?? clicker
+    if (!owner) return say("Could not read the draft owner.")
+    if (clicker !== owner) return say("This draft belongs to someone else. Run /post yourself.")
+    const account = yield* loadAccount(env.CONFIG, owner)
+    if (connectedPlatforms(account).length === 0)
+      return say("Connect an account first: `/account connect platform:LinkedIn token:…`.")
+    const draft = draftOf(interaction)
+    if (!draft) return say("This draft is incomplete. Run /post again.")
+
+    const rest = yield* DiscordREST
+    const background = yield* Background
+    const context = yield* Effect.context<HttpClient.HttpClient>()
+    const edit = (content: string) =>
+      rest
+        .updateOriginalWebhookMessage(env.DISCORD_APPLICATION_ID, interaction.token, {
+          payload: { content, components: [] },
+        })
+        .pipe(Effect.ignore)
+
+    background.run(
+      Effect.gen(function* () {
+        const file = yield* download(draft.imageUrl)
+        const image = yield* hostImage(env, file.bytes, file.contentType)
+        const publishers = yield* makePublishers(account, {
+          linkedin: env.LINKEDIN_API_VERSION,
+          instagram: env.INSTAGRAM_API_VERSION,
+        })
+        const results = yield* publishAll(publishers, { text: draft.text, image })
+        yield* edit(describeResult(publishers, results))
+      }).pipe(
+        Effect.catch((e: { message: string }) => edit(`❌ ${e.message}`)),
+        Effect.provideContext(context),
+      ),
+    )
+
+    // Replacing the buttons right away also stops a second click from posting twice.
+    return {
+      type: UPDATE_MESSAGE,
+      data: { content: "⏳ Publishing…", components: [] },
+    } as const
+  }),
+)
