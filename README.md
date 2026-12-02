@@ -121,8 +121,9 @@ The token lasts **60 days**. Personal apps cannot refresh it, so generate a new 
 
 The bot calls `graph.facebook.com`, resolves the account shared with the token via `/me/assigned_instagram_accounts`, and publishes there. Instagram allows 100 API posts per 24 hours.
 
-## Not verified against the real services
+## Tested against the real services
 
-Tested locally with signed fake Discord interactions and a fake Discord API; the Alchemy stack has been planned
-and applied, but no real LinkedIn or Instagram post has been made. The LinkedIn and Instagram calls are written
-from their docs and covered by unit tests with fake responses. Expect small fixes on the first real post.
+The Discord flow was tested locally with signed fake interactions and a fake Discord API. The first real post
+published to LinkedIn and Instagram through their official APIs, and the stack is deployed at
+`https://bot.ryuko.my.id`. The LinkedIn and Instagram calls are also covered by unit tests with fake responses.
+APIs change, so expect small fixes over time.
