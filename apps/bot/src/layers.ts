@@ -12,7 +12,7 @@ export const requestLayer = (env: WorkerEnv) =>
       applicationId: env.DISCORD_APPLICATION_ID,
       publicKey: Redacted.make(env.DISCORD_PUBLIC_KEY),
       crypto: crypto.subtle,
-      algorithm: "Cloudflare",
+      algorithm: "Web",
     }),
     Layer.succeed(Env, env),
   ).pipe(Layer.provideMerge(DiscordConfig.layer({ token: Redacted.make(env.DISCORD_BOT_TOKEN) })))

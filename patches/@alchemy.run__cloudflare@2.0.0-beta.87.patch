@@ -1,5 +1,5 @@
 diff --git a/lib/Workers/WorkerProvider.js b/lib/Workers/WorkerProvider.js
-index 453afee33445366ac3e126cf0b03111e23405a7d..72d9c21b9382e3bbe94502bc7923c9b84ec8b2a2 100644
+index 453afee33445366ac3e126cf0b03111e23405a7d..5588aee1268aa0ea166991cc19bc5ed21981ee1f 100644
 --- a/lib/Workers/WorkerProvider.js
 +++ b/lib/Workers/WorkerProvider.js
 @@ -1528,11 +1528,10 @@ export const LiveWorkerProvider = () => Provider.effect(Worker, Effect.gen(funct
@@ -18,8 +18,40 @@ index 453afee33445366ac3e126cf0b03111e23405a7d..72d9c21b9382e3bbe94502bc7923c9b8
      const hasAlchemyWorkerTags = (id, tags) => {
          const actualTags = new Set(tags ?? []);
          return createAlchemyWorkerTags(id).every((tag) => actualTags.has(tag));
+@@ -2973,11 +2972,8 @@ export const LiveWorkerProvider = () => Provider.effect(Worker, Effect.gen(funct
+             transferredClasses,
+             newSqliteClasses,
+         })}`);
+-        // Pack every DO logical-id→class mapping into as few `alchemy:dos:`
+-        // tags as possible — one tag per DO blows Cloudflare's 10-tag limit
+-        // at 7+ bindings (#811).
+-        const alchemyDoTags = encodeDurableObjectTags(currentDoBindings);
+-        const alchemyTags = [...createAlchemyWorkerTags(id), ...alchemyDoTags];
++        // Patched: reconcile Durable Objects by matching live binding names; do not write tags.
++        const alchemyTags = createAlchemyWorkerTags(id);
+         const metadataTags = Array.from(new Set([...alchemyTags, ...(news.tags ?? [])]));
+         yield* validateWorkerTags(name, metadataTags, alchemyTags.length);
+         // Cloudflare's declarative `exports` map: the complete Durable Object
+@@ -3140,7 +3136,6 @@ export const LiveWorkerProvider = () => Provider.effect(Worker, Effect.gen(funct
+                 // tombstone, then the full upload below binds the moved class.
+                 const stagedTags = Array.from(new Set([
+                     ...createAlchemyWorkerTags(id),
+-                    ...encodeDurableObjectTags(currentDoBindings.filter((binding) => !transferringIn.has(binding.className))),
+                     ...(news.tags ?? []),
+                 ]));
+                 yield* putWorkerScript({
+@@ -4007,8 +4002,7 @@ export const LiveWorkerProvider = () => Provider.effect(Worker, Effect.gen(funct
+             // as container-backed in the placeholder.
+             yield* assertBindingContainersOnAsyncClasses(bindings.flatMap((b) => b.data.containers ?? []), exportDerived.map((binding) => binding.className));
+             const containers = Array.from(new Set(bindings.flatMap((b) => (b.data.containers ?? []).map((c) => c.className)))).map((className) => ({ className }));
+-            const alchemyDoTags = encodeDurableObjectTags(durableObjects);
+-            const alchemyTags = [...createAlchemyWorkerTags(id), ...alchemyDoTags];
++            const alchemyTags = createAlchemyWorkerTags(id);
+             const tags = Array.from(new Set([...alchemyTags, ...(news.tags ?? [])]));
+             yield* validateWorkerTags(name, tags, alchemyTags.length);
+             yield* Effect.logInfo(`Cloudflare Worker precreate: starting ${name}`);
 diff --git a/src/Workers/WorkerProvider.ts b/src/Workers/WorkerProvider.ts
-index 18a92644355ec950b557d8f9bbecd0c61e19d78c..d093e1d2348ace3637f5348c9e223f28b0f4fc72 100644
+index 18a92644355ec950b557d8f9bbecd0c61e19d78c..84f301250af59dd58713b4b05596c00bd93ef5d3 100644
 --- a/src/Workers/WorkerProvider.ts
 +++ b/src/Workers/WorkerProvider.ts
 @@ -2091,11 +2091,10 @@ export const LiveWorkerProvider = () =>
@@ -38,3 +70,34 @@ index 18a92644355ec950b557d8f9bbecd0c61e19d78c..d093e1d2348ace3637f5348c9e223f28
  
        const hasAlchemyWorkerTags = (id: string, tags: readonly string[] | undefined) => {
          const actualTags = new Set(tags ?? []);
+@@ -3917,8 +3916,4 @@ export const LiveWorkerProvider = () =>
+-        // Pack every DO logical-id→class mapping into as few `alchemy:dos:`
+-        // tags as possible — one tag per DO blows Cloudflare's 10-tag limit
+-        // at 7+ bindings (#811).
+-        const alchemyDoTags = encodeDurableObjectTags(currentDoBindings);
+-
+-        const alchemyTags = [...createAlchemyWorkerTags(id), ...alchemyDoTags];
++        // Patched: reconcile Durable Objects by matching live binding names; do not write tags.
++        const alchemyTags = createAlchemyWorkerTags(id);
+         const metadataTags = Array.from(new Set([...alchemyTags, ...(news.tags ?? [])]));
+         yield* validateWorkerTags(name, metadataTags, alchemyTags.length);
+@@ -4104,9 +4099,6 @@ export const LiveWorkerProvider = () =>
+             const stagedTags = Array.from(
+               new Set([
+                 ...createAlchemyWorkerTags(id),
+-                ...encodeDurableObjectTags(
+-                  currentDoBindings.filter((binding) => !transferringIn.has(binding.className)),
+-                ),
+                 ...(news.tags ?? []),
+               ]),
+             );
+@@ -5097,8 +5089,7 @@ export const LiveWorkerProvider = () =>
+           const containers = Array.from(
+             new Set(bindings.flatMap((b) => (b.data.containers ?? []).map((c) => c.className))),
+           ).map((className) => ({ className }));
+-          const alchemyDoTags = encodeDurableObjectTags(durableObjects);
+-          const alchemyTags = [...createAlchemyWorkerTags(id), ...alchemyDoTags];
++          const alchemyTags = createAlchemyWorkerTags(id);
+           const tags = Array.from(new Set([...alchemyTags, ...(news.tags ?? [])]));
+           yield* validateWorkerTags(name, tags, alchemyTags.length);
+           yield* Effect.logInfo(`Cloudflare Worker precreate: starting ${name}`);

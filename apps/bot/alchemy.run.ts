@@ -5,6 +5,8 @@ import * as Output from "alchemy/Output"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import * as Config from "effect/Config"
 import * as Effect from "effect/Effect"
+import type { AccountStore } from "./src/account-store.ts"
+import type { DraftState } from "./src/draft-state.ts"
 import type { WorkerEnv } from "./src/env.ts"
 
 export default Alchemy.Stack(
@@ -27,7 +29,7 @@ export default Alchemy.Stack(
       ],
     })
 
-    // Per-Discord-user LinkedIn/Instagram tokens live here.
+    // Keep the old namespace for read-only migration into AccountStore.
     const config = yield* Cloudflare.KV.Namespace("Config", {
       title: "content-bot-config",
     })
@@ -41,6 +43,9 @@ export default Alchemy.Stack(
         BUCKET: images,
         IMAGES: Cloudflare.Images.Images("IMAGES"),
         CONFIG: config,
+        ACCOUNTS: Cloudflare.DurableObject<AccountStore>("AccountStore"),
+        DRAFTS: Cloudflare.DurableObject<DraftState>("DraftState"),
+        ACCOUNT_ENCRYPTION_KEY: Config.Redacted("ACCOUNT_ENCRYPTION_KEY"),
         DISCORD_APPLICATION_ID: Config.String("DISCORD_APPLICATION_ID"),
         DISCORD_PUBLIC_KEY: Config.String("DISCORD_PUBLIC_KEY"),
         DISCORD_BOT_TOKEN: Config.Redacted("DISCORD_BOT_TOKEN"),

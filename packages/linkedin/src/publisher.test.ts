@@ -1,4 +1,5 @@
 import { Effect, Redacted } from "effect"
+import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import { expect, it } from "vitest"
@@ -12,16 +13,30 @@ it("escapes every little-text control character", () => {
   expect(escapeLittleText("plain text, 100%!")).toBe("plain text, 100%!")
 })
 
-it("uploads the image then creates the post", async () => {
+const UPLOAD_URL =
+  "https://www.linkedin.com/dms-uploads/C4E10AQF/uploaded-image/0?ut=signed%20value"
+const TOKEN = "secret-linkedin-token"
+
+const publish = Effect.gen(function* () {
+  const linkedin = yield* LinkedIn
+
+  return yield* linkedin.publish({
+    text: "hello_world",
+    image: { bytes: new Uint8Array([1]), url: undefined },
+  })
+}).pipe(Effect.provide(LinkedIn.layer({ accessToken: Redacted.make(TOKEN), apiVersion: "202611" })))
+
+const run = (uploadUrl = UPLOAD_URL, postId = "urn:li:share:99") => {
   const calls: Array<{ method: string; url: string; body: string | undefined }> = []
-  const fake = HttpClient.make((request) => {
+  const fake = HttpClient.make((request, url) => {
+    expect(request.headers.authorization).toBe(`Bearer ${TOKEN}`)
     const body =
       request.body._tag === "Uint8Array"
         ? request.body.contentType === "application/json"
           ? new TextDecoder().decode(request.body.body)
           : "<bytes>"
         : undefined
-    calls.push({ method: request.method, url: request.url, body })
+    calls.push({ method: request.method, url: url.href, body })
     const reply = (status: number, data: unknown, headers: Record<string, string> = {}) =>
       Effect.succeed(
         HttpClientResponse.fromWeb(
@@ -32,34 +47,81 @@ it("uploads the image then creates the post", async () => {
     if (request.url.endsWith("/v2/userinfo")) return reply(200, { sub: "abc" })
     if (request.url.includes("initializeUpload"))
       return reply(200, {
-        value: { uploadUrl: "https://upload.example/u", image: "urn:li:image:1" },
+        value: { uploadUrl, image: "urn:li:image:1" },
       })
-    if (request.url.startsWith("https://upload.example")) return reply(201, {})
+    if (request.method === "PUT") return reply(201, {})
 
-    return reply(201, {}, { "x-restli-id": "urn:li:share:99" })
+    return reply(201, {}, { "x-restli-id": postId })
   })
 
-  const result = await Effect.runPromise(
-    Effect.gen(function* () {
-      const linkedin = yield* LinkedIn
+  return { calls, program: publish.pipe(Effect.provideService(HttpClient.HttpClient, fake)) }
+}
 
-      return yield* linkedin.publish({
-        text: "hello_world",
-        image: { bytes: new Uint8Array([1]), url: "u" },
-      })
-    }).pipe(
-      Effect.provide(LinkedIn.layer({ accessToken: Redacted.make("t"), apiVersion: "202611" })),
-      Effect.provideService(HttpClient.HttpClient, fake),
-    ),
-  )
+it("uploads bytes without a hosted image, then creates the post", async () => {
+  const { calls, program } = run()
+  const result = await Effect.runPromise(program)
   expect(result.url).toBe("https://www.linkedin.com/feed/update/urn:li:share:99")
   expect(calls.map((c) => c.method + " " + new URL(c.url).pathname)).toEqual([
     "GET /v2/userinfo",
     "POST /rest/images",
-    "PUT /u",
+    "PUT /dms-uploads/C4E10AQF/uploaded-image/0",
     "POST /rest/posts",
   ])
+  expect(calls[2]).toMatchObject({ url: UPLOAD_URL, body: "<bytes>" })
   expect(calls[3]!.body).toContain("hello\\\\_world")
   expect(calls[3]!.body).toContain("urn:li:person:abc")
   expect(calls[3]!.body).toContain("urn:li:image:1")
+})
+
+it.each([
+  "https://upload.example/u",
+  "https://www.linkedin.com.attacker.test/dms-uploads/id",
+  "https://www.linkedin.com@attacker.test/dms-uploads/id",
+  "https://user@www.linkedin.com/dms-uploads/id",
+  "http://www.linkedin.com/dms-uploads/id",
+  "https://www.linkedin.com:444/dms-uploads/id",
+  "https://www.linkedin.com/dms-uploads/../other",
+  "/dms-uploads/id",
+])("never sends a bearer or bytes to unapproved upload destination %s", async (uploadUrl) => {
+  const { calls, program } = run(uploadUrl)
+  const failure = await Effect.runPromise(Effect.flip(program))
+  expect(failure).toMatchObject({
+    reason: "rejected",
+    message: "Provider returned an invalid response",
+  })
+  expect(calls.map(({ method }) => method)).toEqual(["GET", "POST"])
+})
+
+it("does not build a link from an unexpected post ID", async () => {
+  const { program } = run(UPLOAD_URL, "urn:li:share:99?private=value")
+  await expect(Effect.runPromise(program)).resolves.toEqual({
+    platform: "linkedin",
+    url: undefined,
+  })
+})
+
+it("sets manual redirect policy for every credentialed Fetch request and rejects upload redirects", async () => {
+  const methods: (string | undefined)[] = []
+  const fakeFetch: typeof fetch = async (input, init) => {
+    expect(init?.redirect).toBe("manual")
+    expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${TOKEN}`)
+    methods.push(init?.method)
+    const url = String(input)
+    if (url.endsWith("/v2/userinfo")) return Response.json({ sub: "abc" })
+    if (url.includes("initializeUpload"))
+      return Response.json({ value: { uploadUrl: UPLOAD_URL, image: "urn:li:image:1" } })
+    expect(url).toBe(UPLOAD_URL)
+    return new Response(null, {
+      status: 307,
+      headers: { location: "https://attacker.test/secret-signed-location" },
+    })
+  }
+  const result = await Effect.runPromise(
+    Effect.flip(publish).pipe(
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(FetchHttpClient.Fetch, fakeFetch),
+    ),
+  )
+  expect(result).toMatchObject({ reason: "rejected", message: "Provider returned HTTP 307" })
+  expect(methods).toEqual(["GET", "POST", "PUT"])
 })

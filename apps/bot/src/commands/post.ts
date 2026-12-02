@@ -1,13 +1,12 @@
 import { Effect, Result } from "effect"
 import { Discord, Ix } from "dfx"
 import { connectedPlatforms, loadAccount } from "../accounts.ts"
+import { IMAGE_TYPES, MAX_IMAGE_BYTES } from "@cm/storage"
 import { draftComponents, draftFooter } from "../draft.ts"
 import { Env } from "../env.ts"
-import { CHANNEL_MESSAGE, say, userId } from "../responses.ts"
+import { CHANNEL_MESSAGE, EPHEMERAL, say, userId } from "../responses.ts"
 
 const MAX_CAPTION = 2200 // Instagram's limit; LinkedIn allows more
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024
-const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"]
 
 export const post = Ix.global(
   {
@@ -44,7 +43,7 @@ export const post = Ix.global(
       const interaction = yield* Ix.Interaction
       const id = userId(interaction)
       if (!id) return say("Could not read your Discord user ID.")
-      const loaded = yield* loadAccount(env.CONFIG, id).pipe(Effect.result)
+      const loaded = yield* loadAccount(env.ACCOUNTS, id).pipe(Effect.result)
       if (Result.isFailure(loaded)) return say(loaded.failure.message)
       const platforms = connectedPlatforms(loaded.success)
       if (platforms.length === 0)
@@ -65,6 +64,7 @@ export const post = Ix.global(
       return {
         type: CHANNEL_MESSAGE,
         data: {
+          flags: EPHEMERAL,
           embeds: [
             {
               description: text,

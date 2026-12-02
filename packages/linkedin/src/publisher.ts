@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Redacted, Schema } from "effect"
+import { Context, Effect, Layer, type Redacted, Schema } from "effect"
 import * as Req from "effect/http/HttpClientRequest"
 import { PublishError, type Post, type Published, type PublisherService } from "@cm/core"
 import { PlatformClient } from "@cm/core/http"
@@ -11,23 +11,42 @@ export interface LinkedInConfig {
 }
 
 const API = "https://api.linkedin.com"
+const PostUrn = Schema.String.check(Schema.isPattern(/^urn:li:(?:share|ugcPost):[0-9]+$/))
 
 const UserInfo = Schema.Struct({
-  sub: Schema.String,
+  sub: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]+$/)),
   name: Schema.optional(Schema.String),
 })
 
+// The LinkedIn Images API documents bearer-authenticated uploads to this endpoint.
+// https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/images-api
+const UploadUrl = Schema.URLFromString.check(
+  Schema.makeFilter(
+    (url) =>
+      url.origin === "https://www.linkedin.com" &&
+      !url.username &&
+      !url.password &&
+      !url.hash &&
+      url.pathname.startsWith("/dms-uploads/"),
+  ),
+)
+
 const InitializeUpload = Schema.Struct({
   value: Schema.Struct({
-    uploadUrl: Schema.String,
-    image: Schema.String,
+    uploadUrl: UploadUrl,
+    image: Schema.String.check(Schema.isPattern(/^urn:li:image:[A-Za-z0-9_-]+$/)),
   }),
 })
 
 const bodyJson = (req: Req.HttpClientRequest, body: unknown) =>
   Req.bodyJson(req, body).pipe(
     Effect.mapError(
-      (e) => new PublishError({ platform: "linkedin", reason: "rejected", message: e.message }),
+      () =>
+        new PublishError({
+          platform: "linkedin",
+          reason: "rejected",
+          message: "Could not prepare the LinkedIn request",
+        }),
     ),
   )
 
@@ -39,7 +58,7 @@ export class LinkedIn extends Context.Service<LinkedIn, PublisherService>()(
       LinkedIn,
       Effect.gen(function* () {
         const http = yield* PlatformClient.pipe(Effect.provide(PlatformClient.layer("linkedin")))
-        const token = Redacted.value(config.accessToken)
+        const token = config.accessToken
 
         const rest = (req: Req.HttpClientRequest) =>
           req.pipe(
@@ -72,15 +91,15 @@ export class LinkedIn extends Context.Service<LinkedIn, PublisherService>()(
             }),
             InitializeUpload,
           )
-          yield* http.execute(
-            Req.put(init.value.uploadUrl).pipe(
+          yield* http.headers(
+            Req.put(init.value.uploadUrl.href).pipe(
               Req.bearerToken(token),
               Req.bodyUint8Array(post.image.bytes, "application/octet-stream"),
             ),
           )
 
           // 3. Create the post. The new post's URN comes back in a header.
-          const created = yield* http.execute(
+          const headers = yield* http.headers(
             yield* bodyJson(rest(Req.post(`${API}/rest/posts`)), {
               author: owner,
               commentary: escapeLittleText(post.text),
@@ -95,11 +114,13 @@ export class LinkedIn extends Context.Service<LinkedIn, PublisherService>()(
               isReshareDisabledByAuthor: false,
             }),
           )
-          const urn = created.headers["x-restli-id"]
+          const urn = headers["x-restli-id"]
 
           return {
             platform: "linkedin",
-            url: urn ? `https://www.linkedin.com/feed/update/${urn}` : undefined,
+            url: Schema.is(PostUrn)(urn)
+              ? `https://www.linkedin.com/feed/update/${urn}`
+              : undefined,
           } satisfies Published
         })
 

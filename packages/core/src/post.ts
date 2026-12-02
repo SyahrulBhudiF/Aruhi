@@ -7,10 +7,10 @@ export interface Account {
   readonly name: string
 }
 
-/** A JPEG that is also reachable on the public internet (Instagram fetches it by URL). */
+/** A JPEG, optionally hosted on the public internet for providers that fetch it by URL. */
 export interface Image {
   readonly bytes: Uint8Array
-  readonly url: string
+  readonly url: string | undefined
 }
 
 export interface Post {

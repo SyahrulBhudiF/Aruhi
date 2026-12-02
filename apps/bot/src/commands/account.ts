@@ -4,11 +4,11 @@ import { LinkedIn } from "@cm/linkedin"
 import { Instagram } from "@cm/instagram"
 import {
   PLATFORMS,
+  connectedPlatforms,
+  hasAccountToken,
   loadAccount,
-  maskToken,
   platformLabel,
-  saveAccount,
-  type AccountConfig,
+  updateAccount,
 } from "../accounts.ts"
 import { Env } from "../env.ts"
 import { say, userId } from "../responses.ts"
@@ -44,7 +44,7 @@ export const account = Ix.global(
           {
             type: Discord.ApplicationCommandOptionType.STRING,
             name: "token",
-            description: "The access token. Only you see the reply.",
+            description: "Discord receives this token. The bot's reply is private.",
             required: true,
             max_length: 4000,
           },
@@ -78,12 +78,9 @@ export const account = Ix.global(
         if (platform !== "linkedin" && platform !== "instagram") return say("Unknown platform.")
         const token = i.optionValue("token").trim()
         if (token.length < 10) return say("That does not look like an access token.")
-        const loaded = yield* loadAccount(env.CONFIG, id).pipe(Effect.result)
-        if (Result.isFailure(loaded)) return say(loaded.failure.message)
-        const saved = yield* saveAccount(env.CONFIG, id, {
-          ...loaded.success,
-          [platform]: token,
-        }).pipe(Effect.result)
+        const saved = yield* updateAccount(env.ACCOUNTS, id, platform, Redacted.make(token)).pipe(
+          Effect.result,
+        )
         if (Result.isFailure(saved)) return say(saved.failure.message)
 
         return say(`✅ ${platformLabel(platform)} connected. Run /post when you are ready.`)
@@ -93,16 +90,14 @@ export const account = Ix.global(
         const env = yield* Env
         const id = userId(i.interaction)
         if (!id) return say("Could not read your Discord user ID.")
-        const loaded = yield* loadAccount(env.CONFIG, id).pipe(Effect.result)
+        const loaded = yield* loadAccount(env.ACCOUNTS, id).pipe(Effect.result)
         if (Result.isFailure(loaded)) return say(loaded.failure.message)
-        const current = loaded.success
-        const lines = PLATFORMS.map((p) => {
-          const token = current[p.value]
-
-          return token
-            ? `✅ **${p.name}** — \`${maskToken(token)}\``
-            : `⚪ **${p.name}** — not connected`
-        })
+        const connected = connectedPlatforms(loaded.success)
+        const lines = PLATFORMS.map((p) =>
+          connected.includes(p.value)
+            ? `✅ **${p.name}** — connected`
+            : `⚪ **${p.name}** — not connected`,
+        )
 
         return say(lines.join("\n"))
       }),
@@ -113,16 +108,9 @@ export const account = Ix.global(
         if (!id) return say("Could not read your Discord user ID.")
         const platform = i.optionValue("platform")
         if (platform !== "linkedin" && platform !== "instagram") return say("Unknown platform.")
-        const loaded = yield* loadAccount(env.CONFIG, id).pipe(Effect.result)
-        if (Result.isFailure(loaded)) return say(loaded.failure.message)
-        const current = loaded.success
-        if (!current[platform]) return say(`${platformLabel(platform)} is not connected.`)
-        const next: AccountConfig =
-          platform === "linkedin"
-            ? { instagram: current.instagram }
-            : { linkedin: current.linkedin }
-        const saved = yield* saveAccount(env.CONFIG, id, next).pipe(Effect.result)
+        const saved = yield* updateAccount(env.ACCOUNTS, id, platform, null).pipe(Effect.result)
         if (Result.isFailure(saved)) return say(saved.failure.message)
+        if (!saved.success) return say(`${platformLabel(platform)} is not connected.`)
 
         return say(`Removed ${platformLabel(platform)}.`)
       }),
@@ -131,16 +119,16 @@ export const account = Ix.global(
         const env = yield* Env
         const id = userId(i.interaction)
         if (!id) return say("Could not read your Discord user ID.")
-        const loaded = yield* loadAccount(env.CONFIG, id).pipe(Effect.result)
+        const loaded = yield* loadAccount(env.ACCOUNTS, id).pipe(Effect.result)
         if (Result.isFailure(loaded)) return say(loaded.failure.message)
         const current = loaded.success
         const lines: Array<string> = []
 
-        if (current.linkedin) {
+        if (hasAccountToken(current.linkedin)) {
           const linkedin = yield* LinkedIn.pipe(
             Effect.provide(
               LinkedIn.layer({
-                accessToken: Redacted.make(current.linkedin),
+                accessToken: current.linkedin,
                 apiVersion: env.LINKEDIN_API_VERSION,
               }),
             ),
@@ -148,19 +136,19 @@ export const account = Ix.global(
           const result = yield* linkedin.whoAmI().pipe(Effect.result)
           lines.push(
             Result.match(result, {
-              onSuccess: (me) => `✅ **LinkedIn** — ${me.name || me.id}`,
-              onFailure: (e) => `❌ **LinkedIn** — ${e.message}`,
+              onSuccess: () => "✅ **LinkedIn** — token verified",
+              onFailure: () => "❌ **LinkedIn** — could not verify the saved token",
             }),
           )
         } else {
           lines.push("⚪ **LinkedIn** — not connected")
         }
 
-        if (current.instagram) {
+        if (hasAccountToken(current.instagram)) {
           const instagram = yield* Instagram.pipe(
             Effect.provide(
               Instagram.layer({
-                accessToken: Redacted.make(current.instagram),
+                accessToken: current.instagram,
                 apiVersion: env.INSTAGRAM_API_VERSION,
               }),
             ),
@@ -168,8 +156,8 @@ export const account = Ix.global(
           const result = yield* instagram.whoAmI().pipe(Effect.result)
           lines.push(
             Result.match(result, {
-              onSuccess: (me) => `✅ **Instagram** — @${me.name}`,
-              onFailure: (e) => `❌ **Instagram** — ${e.message}`,
+              onSuccess: () => "✅ **Instagram** — token verified",
+              onFailure: () => "❌ **Instagram** — could not verify the saved token",
             }),
           )
         } else {

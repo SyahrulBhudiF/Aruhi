@@ -1,5 +1,9 @@
+import { Clock, Effect, Schema } from "effect"
 import { Discord, UI } from "dfx"
-import { platformLabel, type Platform } from "./accounts.ts"
+import type { Platform } from "./account-schema.ts"
+import { platformLabel } from "./accounts.ts"
+import type { DraftState } from "./draft-state.ts"
+import { userId } from "./responses.ts"
 
 /** Reads the selected platforms out of a `toggle:<platform>:<list>` or `publish:<list>` custom id. */
 export const selectionOf = (customId: string): ReadonlyArray<Platform> => {
@@ -9,10 +13,38 @@ export const selectionOf = (customId: string): ReadonlyArray<Platform> => {
   return list.split(",").filter((p): p is Platform => p === "linkedin" || p === "instagram")
 }
 
-type DraftMessage = Discord.APIMessageComponentInteraction["message"]
+const DISCORD_EPOCH = 1_420_070_400_000
+const DRAFT_LIFETIME = 24 * 60 * 60 * 1000
+const decodeMessageId = Schema.decodeUnknownOption(
+  Schema.String.check(Schema.isPattern(/^\d{17,20}$/)),
+)
 
-/** The user who ran `/post`, from the message the buttons are attached to. */
-export const draftOwner = (message: DraftMessage) => message.interaction_metadata?.user?.id
+export const activeDraft = Effect.fnUntraced(function* (
+  interaction: Discord.APIMessageComponentInteraction,
+) {
+  const owner = interaction.message.interaction_metadata?.user?.id
+  if (!owner || userId(interaction) !== owner) return undefined
+  const id = decodeMessageId(interaction.message.id)
+  if (id._tag === "None") return undefined
+  const createdAt = Number(BigInt(id.value) >> 22n) + DISCORD_EPOCH
+  const now = yield* Clock.currentTimeMillis
+  const expiresAt = createdAt + DRAFT_LIFETIME
+  if (createdAt > now || expiresAt <= now) return undefined
+
+  return { id: id.value, owner, expiresAt }
+})
+
+export const inactiveDraft = "Only the owner can change an active draft. Run /post for a new draft."
+
+export const draftState = <A>(
+  namespace: DurableObjectNamespace<DraftState>,
+  id: string,
+  run: (stub: DurableObjectStub<DraftState>) => Promise<A>,
+) =>
+  Effect.tryPromise(() => run(namespace.getByName(id))).pipe(
+    Effect.timeout("2 seconds"),
+    Effect.result,
+  )
 
 export const draftFooter = (selected: ReadonlyArray<Platform>): string =>
   selected.length === 0

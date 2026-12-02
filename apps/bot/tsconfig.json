@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "lib": ["ES2023"], "types": ["@cloudflare/workers-types"] },
-  "include": ["src", "scripts", "alchemy.run.ts"]
+  "compilerOptions": { "lib": ["ES2023"], "types": ["@cloudflare/workers-types", "node"] },
+  "include": ["src", "scripts", "alchemy.run.ts", "vitest.config.ts"]
 }

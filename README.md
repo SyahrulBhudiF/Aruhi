@@ -7,11 +7,11 @@ Post to LinkedIn and Instagram from Discord.
 3. Toggle the platforms you want, then **Publish**; it replies with one result line per selected platform.
 
 Each Discord user connects their own accounts with `/account connect`, so one bot can serve several people
-without sharing tokens. Only the person who ran `/post` can press **Publish** on that draft.
+without sharing tokens. Drafts are private, expire after 24 hours, and only their owner can change them.
 
 It runs as one Cloudflare Worker on the free plan, using Discord's HTTP interactions (no always-on bot process).
 Deployment is [Alchemy](https://v2.alchemy.run): `apps/bot/alchemy.run.ts` is the whole stack — the Worker, its
-bindings, the R2 bucket, and the KV namespace that stores each user's tokens.
+bindings, the R2 bucket, and the Durable Objects that coordinate drafts and store encrypted account tokens.
 
 ```
 apps/bot          Worker: Discord handler, slash commands, buttons; alchemy.run.ts is the deployment
@@ -57,6 +57,8 @@ pnpm --filter @cm/bot exec alchemy profile edit --add Cloudflare
 
 In CI, set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` instead.
 
+Set `ACCOUNT_ENCRYPTION_KEY` to a base64-encoded 32-byte random key, generated once with `openssl rand -base64 32` in a trusted environment. Save it in a secure secret manager and inject it on every deploy. Replacing or losing this key makes previously stored credentials unreadable; do not generate a new key on each deploy.
+
 Then deploy:
 
 ```sh
@@ -64,10 +66,7 @@ pnpm plan     # preview the changes
 pnpm deploy
 ```
 
-The stack creates the `content-bot` Worker, the `content-images` R2 bucket with public `r2.dev` access, and the
-`content-bot-config` KV namespace that holds each user's tokens. It wires `R2_PUBLIC_URL` to the bucket
-automatically. A successful post deletes its image from the bucket as soon as both platforms have fetched it;
-a lifecycle rule removes any leftovers from failed posts after 1 day.
+The stack creates the `content-bot` Worker, the `content-images` R2 bucket with public `r2.dev` access, and two SQLite-backed Durable Object namespaces. `DraftState` coordinates actions per message. `AccountStore` stores encrypted tokens per Discord user using Drizzle and the Durable Object's SQLite database; it does not use D1. Only posts selected for Instagram put a temporary JPEG in R2. The Worker removes it after publishing, including on failure; a one-day bucket lifecycle rule removes leftovers. The `content-bot-config` KV binding is read-only migration input for older accounts. Existing KV copies aren't automatically deleted. Verify migration with `/account test` and rotate the old provider tokens before separately retiring the legacy KV data.
 The deploy prints the Worker URL — `https://bot.ryuko.my.id` for this stack (the apex `ryuko.my.id` already has
 its own DNS records, so the bot uses a subdomain).
 
@@ -76,14 +75,14 @@ Discord sends a PING, and the Worker answers it.
 
 Secrets come from `apps/bot/.env` and are bound on every deploy — there is no `wrangler secret put` step.
 Deploys use the `prod` stage, so the state is the same whichever machine runs them.
+See the [deploy skill](.agents/skills/deploying-aruhi/SKILL.md) for the release and smoke-check procedure.
 `patches/` carries one fix: Alchemy stamps Worker ownership tags, and this account's API token cannot write tags
 (Cloudflare answers with a 500), so the patch makes Alchemy skip them. Remove it if the token gains Workers Admin.
 To delete everything the stack created: `pnpm --filter @cm/bot destroy`.
 
 ### 3. Connect accounts (in Discord)
 
-Each person connects their own accounts. The reply is private, and the token is stored under their Discord user ID
-in the KV namespace — never in the repository.
+Each person connects their own accounts. Discord processes the command input even though the reply is private. Use a token scoped to posting, submit it only in the command's token field, and don't paste it into a message. The Worker stores it encrypted under the Discord user ID and never displays it back.
 
 ```
 /account connect platform:LinkedIn token:<access token>

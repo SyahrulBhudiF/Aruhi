@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+
+pnpm_spec=$(node -p 'require("./package.json").packageManager')
+if [[ "$(pnpm --version 2>/dev/null || true)" != "${pnpm_spec#pnpm@}" ]]; then
+  printf 'Installing %s into %s/.local\n' "$pnpm_spec" "$HOME"
+  time npm install --global --prefix "$HOME/.local" "$pnpm_spec"
+  export PATH="$HOME/.local/bin:$PATH"
+fi
+
+printf 'Installing workspace dependencies with Node %s and %s\n' "$(node --version)" "$pnpm_spec"
+time CI=true pnpm install --frozen-lockfile

@@ -9,5 +9,8 @@ catalog:
   dfx: 1.1.2
   vitest: ^5.1.2
   typescript: ^5.9.3
+overrides:
+  "@esbuild-kit/core-utils>esbuild": 0.25.12
+  "ws@>=8.0.0 <8.23.0": 8.23.1
 patchedDependencies:
   "@alchemy.run/cloudflare@2.0.0-beta.87": patches/@alchemy.run__cloudflare@2.0.0-beta.87.patch

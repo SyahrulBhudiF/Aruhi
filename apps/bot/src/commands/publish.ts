@@ -2,15 +2,15 @@ import { Effect, Result } from "effect"
 import * as HttpClient from "effect/http/HttpClient"
 import { DiscordREST, type Discord, Ix } from "dfx"
 import { describeResult, publishAll } from "@cm/core"
-import { deleteImage, hostImage } from "@cm/storage"
+import { hostImage, prepareImage } from "@cm/storage"
 import { connectedPlatforms, loadAccount } from "../accounts.ts"
-import { draftOwner, selectionOf } from "../draft.ts"
+import { activeDraft, draftState, inactiveDraft, selectionOf } from "../draft.ts"
 import { download } from "../download.ts"
 import { Background, Env } from "../env.ts"
 import { makePublishers } from "../publishers.ts"
-import { UPDATE_MESSAGE, say, userId } from "../responses.ts"
+import { NO_MENTIONS, UPDATE_MESSAGE, say } from "../responses.ts"
 
-/** Reads the draft back from the preview message, so the bot keeps no state. */
+/** The preview contains the caption and image; the Durable Object only stores publish state. */
 const draftOf = (i: Discord.APIMessageComponentInteraction) => {
   const embed = i.message.embeds[0]
 
@@ -24,11 +24,9 @@ export const publish = Ix.messageComponent(
   Effect.gen(function* () {
     const env = yield* Env
     const interaction = (yield* Ix.Interaction) as Discord.APIMessageComponentInteraction
-    const clicker = userId(interaction)
-    const owner = draftOwner(interaction.message) ?? clicker
-    if (!owner) return say("Could not read the draft owner.")
-    if (clicker !== owner) return say("This draft belongs to someone else. Run /post yourself.")
-    const loaded = yield* loadAccount(env.CONFIG, owner).pipe(Effect.result)
+    const access = yield* activeDraft(interaction)
+    if (!access) return say(inactiveDraft)
+    const loaded = yield* loadAccount(env.ACCOUNTS, access.owner).pipe(Effect.result)
     if (Result.isFailure(loaded)) return say(loaded.failure.message)
     const account = loaded.success
     const platforms = connectedPlatforms(account)
@@ -41,6 +39,16 @@ export const publish = Ix.messageComponent(
     if (chosen.length === 0) return say("Pick at least one platform first.")
     const draft = draftOf(interaction)
     if (!draft) return say("This draft is incomplete. Run /post again.")
+    const claimed = yield* draftState(env.DRAFTS, access.id, (stub) =>
+      stub.claim("publishing", access.expiresAt),
+    )
+    if (Result.isFailure(claimed))
+      return say("Could not confirm the publish request. Try again shortly.")
+    if (!claimed.success.claimed)
+      return say(
+        claimed.success.result ??
+          "This draft is already closed or publishing. Check the platform before posting again.",
+      )
 
     const rest = yield* DiscordREST
     const background = yield* Background
@@ -48,35 +56,54 @@ export const publish = Ix.messageComponent(
     const edit = (content: string) =>
       rest
         .updateOriginalWebhookMessage(env.DISCORD_APPLICATION_ID, interaction.token, {
-          payload: { content, embeds: [], components: [] },
+          payload: { content, embeds: [], components: [], allowed_mentions: NO_MENTIONS },
         })
         .pipe(
-          Effect.tapError((e) => Effect.logError("Could not update the draft message", e)),
-          Effect.ignore,
+          Effect.withTracerEnabled(false),
+          Effect.timeout("3 seconds"),
+          Effect.catch(() => Effect.logWarning("Could not update the draft message")),
         )
 
     background.run(
       Effect.gen(function* () {
         const file = yield* download(draft.imageUrl)
-        const hosted = yield* hostImage(env, file.bytes, file.contentType)
+        const bytes = yield* prepareImage(env, file)
+        const image = chosen.includes("instagram")
+          ? yield* hostImage(env, bytes)
+          : { bytes, url: undefined }
         const publishers = (yield* makePublishers(account, {
           linkedin: env.LINKEDIN_API_VERSION,
           instagram: env.INSTAGRAM_API_VERSION,
         })).filter((p) => chosen.includes(p.platform))
-        // Delete the R2 copy once both platforms have fetched it, success or failure.
-        const results = yield* publishAll(publishers, {
-          text: draft.text,
-          image: hosted.image,
-        }).pipe(Effect.ensuring(deleteImage(env, hosted.key).pipe(Effect.ignore)))
-        yield* edit(describeResult(publishers, results))
+        const results = yield* publishAll(publishers, { text: draft.text, image })
+        return describeResult(publishers, results)
       }).pipe(
+        Effect.scoped,
+        Effect.timeout("22 seconds"),
         Effect.catchTags({
-          DownloadError: (e) => edit(`❌ ${e.message}`),
-          ImageError: (e) => edit(`❌ ${e.message}`),
+          DownloadError: (e) => Effect.succeed(`❌ ${e.message}`),
+          ImageError: (e) => Effect.succeed(`❌ ${e.message}`),
+          TimeoutError: () =>
+            Effect.succeed("❌ Publishing timed out. Check each platform before posting again."),
         }),
-        Effect.catchCause((cause) =>
-          Effect.logError("Publish failed", cause).pipe(
-            Effect.andThen(edit("❌ Unexpected error while publishing.")),
+        Effect.catchCause(() =>
+          Effect.logError("Publish failed unexpectedly").pipe(
+            Effect.as("❌ Unexpected publish error. Check each platform before posting again."),
+          ),
+        ),
+        Effect.tap((result) =>
+          Effect.all(
+            [
+              draftState(env.DRAFTS, access.id, (stub) => stub.finish(result)).pipe(
+                Effect.flatMap((saved) =>
+                  Result.isFailure(saved)
+                    ? Effect.logWarning("Could not save the draft result")
+                    : Effect.void,
+                ),
+              ),
+              edit(result),
+            ],
+            { concurrency: 2 },
           ),
         ),
         Effect.provideContext(context),
@@ -84,7 +111,7 @@ export const publish = Ix.messageComponent(
       ),
     )
 
-    // Replacing the buttons right away also stops a second click from posting twice.
+    // The durable claim prevents duplicates; the message update only provides feedback.
     return {
       type: UPDATE_MESSAGE,
       data: { content: "⏳ Publishing…", embeds: [], components: [] },
