@@ -6,3 +6,9 @@ export interface Publisher {
   readonly platform: Platform
   readonly publish: (post: Post) => Effect.Effect<Published, PublishError>
 }
+
+/** The shape every platform client exposes, whatever its account type is. */
+export interface PublisherService<Account> {
+  readonly whoAmI: () => Effect.Effect<Account, PublishError>
+  readonly publish: (post: Post) => Effect.Effect<Published, PublishError>
+}

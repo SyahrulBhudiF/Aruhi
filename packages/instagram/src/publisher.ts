@@ -1,6 +1,6 @@
 import { Context, Effect, Layer, Redacted, Schema } from "effect"
 import * as Req from "effect/http/HttpClientRequest"
-import { PublishError, type Post, type Published } from "@cm/core"
+import { PublishError, type Post, type Published, type PublisherService } from "@cm/core"
 import { PlatformClient } from "@cm/core/http"
 
 export interface InstagramConfig {
@@ -32,14 +32,10 @@ export interface InstagramAccount {
   readonly username: string
 }
 
-export interface InstagramService {
-  readonly whoAmI: () => Effect.Effect<InstagramAccount, PublishError>
-  readonly publish: (post: Post) => Effect.Effect<Published, PublishError>
-}
-
-export class Instagram extends Context.Service<Instagram, InstagramService>()(
-  "cm/instagram/Instagram",
-) {
+export class Instagram extends Context.Service<
+  Instagram,
+  PublisherService<InstagramAccount>
+>()("cm/instagram/Instagram") {
   static readonly layer = (config: InstagramConfig) =>
     Layer.effect(
       Instagram,

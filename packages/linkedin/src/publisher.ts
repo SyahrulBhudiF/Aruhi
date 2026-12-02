@@ -1,6 +1,6 @@
 import { Context, Effect, Layer, Redacted, Schema } from "effect"
 import * as Req from "effect/http/HttpClientRequest"
-import { PublishError, type Post, type Published } from "@cm/core"
+import { PublishError, type Post, type Published, type PublisherService } from "@cm/core"
 import { PlatformClient } from "@cm/core/http"
 import { escapeLittleText } from "./escape.ts"
 
@@ -29,12 +29,10 @@ export interface LinkedInAccount {
   readonly name: string
 }
 
-export interface LinkedInService {
-  readonly whoAmI: () => Effect.Effect<LinkedInAccount, PublishError>
-  readonly publish: (post: Post) => Effect.Effect<Published, PublishError>
-}
-
-export class LinkedIn extends Context.Service<LinkedIn, LinkedInService>()("cm/linkedin/LinkedIn") {
+export class LinkedIn extends Context.Service<
+  LinkedIn,
+  PublisherService<LinkedInAccount>
+>()("cm/linkedin/LinkedIn") {
   static readonly layer = (config: LinkedInConfig) =>
     Layer.effect(
       LinkedIn,
