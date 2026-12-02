@@ -1,5 +1,7 @@
-import { Effect } from "effect"
+import { Effect, Redacted, Result } from "effect"
 import { Discord, Ix } from "dfx"
+import { whoAmI as linkedinWhoAmI } from "@cm/linkedin"
+import { whoAmI as instagramWhoAmI } from "@cm/instagram"
 import {
   PLATFORMS,
   loadAccount,
@@ -51,6 +53,11 @@ export const account = Ix.global(
         description: "Remove a saved token",
         options: [platformOption],
       },
+      {
+        type: Discord.ApplicationCommandOptionType.SUB_COMMAND,
+        name: "test",
+        description: "Check the saved tokens against LinkedIn and Instagram",
+      },
     ],
   },
   (i) =>
@@ -92,6 +99,43 @@ export const account = Ix.global(
             : { linkedin: current.linkedin }
         yield* saveAccount(env.CONFIG, id, next)
         return say(`Removed ${platformLabel(platform)}.`)
+      }),
+
+      test: Effect.gen(function* () {
+        const env = yield* Env
+        const id = userId(i.interaction)
+        if (!id) return say("Could not read your Discord user ID.")
+        const current = yield* loadAccount(env.CONFIG, id)
+        const lines: Array<string> = []
+
+        if (current.linkedin) {
+          const result = yield* linkedinWhoAmI(Redacted.make(current.linkedin)).pipe(Effect.result)
+          lines.push(
+            Result.match(result, {
+              onSuccess: (me) => `✅ **LinkedIn** — ${me.name ?? me.sub}`,
+              onFailure: (e) => `❌ **LinkedIn** — ${e.message}`,
+            }),
+          )
+        } else {
+          lines.push("⚪ **LinkedIn** — not connected")
+        }
+
+        if (current.instagram) {
+          const result = yield* instagramWhoAmI(
+            Redacted.make(current.instagram),
+            env.INSTAGRAM_API_VERSION,
+          ).pipe(Effect.result)
+          lines.push(
+            Result.match(result, {
+              onSuccess: (me) => `✅ **Instagram** — @${me.username}`,
+              onFailure: (e) => `❌ **Instagram** — ${e.message}`,
+            }),
+          )
+        } else {
+          lines.push("⚪ **Instagram** — not connected")
+        }
+
+        return say(lines.join("\n"))
       }),
     }),
 )

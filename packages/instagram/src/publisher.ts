@@ -17,6 +17,15 @@ const MAX_POLLS = 10
 const fail = (reason: PublishError["reason"], message: string) =>
   new PublishError({ platform: "instagram", reason, message })
 
+/** Resolves the professional account behind a token — also proves the token still works. */
+export const whoAmI = (accessToken: Redacted.Redacted, apiVersion: string) =>
+  json(
+    "instagram",
+    Req.get(`${HOST}/${apiVersion}/me`).pipe(
+      Req.setUrlParams({ fields: "user_id,username", access_token: Redacted.value(accessToken) }),
+    ),
+  )
+
 export const makeInstagram = (
   config: InstagramConfig,
 ): Effect.Effect<Publisher, never, HttpClient.HttpClient> =>
@@ -28,12 +37,7 @@ export const makeInstagram = (
 
     const publish = (post: Post): Effect.Effect<Published, PublishError> =>
       Effect.gen(function* () {
-        const me = yield* json(
-          "instagram",
-          Req.get(`${base}/me`).pipe(
-            Req.setUrlParams({ fields: "user_id,username", access_token: token }),
-          ),
-        )
+        const me = yield* whoAmI(config.accessToken, config.apiVersion)
         const igUser = String(me.user_id)
 
         // 1. Container: Instagram downloads the JPEG from our public URL.

@@ -13,6 +13,13 @@ export interface LinkedInConfig {
 
 const API = "https://api.linkedin.com"
 
+/** Resolves the member behind a token — also proves the token still works. */
+export const whoAmI = (accessToken: Redacted.Redacted) =>
+  json(
+    "linkedin",
+    Req.get(`${API}/v2/userinfo`).pipe(Req.bearerToken(Redacted.value(accessToken))),
+  )
+
 export const makeLinkedIn = (
   config: LinkedInConfig,
 ): Effect.Effect<Publisher, never, HttpClient.HttpClient> =>
@@ -37,10 +44,7 @@ export const makeLinkedIn = (
     const publish = (post: Post): Effect.Effect<Published, PublishError> =>
       Effect.gen(function* () {
           // 1. Who am I? (needs the `openid profile` scopes)
-          const me = yield* json(
-            "linkedin",
-            Req.get(`${API}/v2/userinfo`).pipe(Req.bearerToken(Redacted.value(config.accessToken))),
-          )
+          const me = yield* whoAmI(config.accessToken)
           const owner = `urn:li:person:${me.sub}`
 
           // 2. Reserve an upload slot, then PUT the bytes to it.
