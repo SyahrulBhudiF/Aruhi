@@ -121,7 +121,13 @@ The token lasts **60 days**. Personal apps cannot refresh it, so generate a new 
 
 The bot calls `graph.facebook.com`, resolves the account shared with the token via `/me/assigned_instagram_accounts`, and publishes there. Instagram allows 100 API posts per 24 hours.
 
-### 4. Token expiry and renewal
+### 4. Where to use it
+
+- **In a server** — invite the bot with the link in step 1.6. The commands are registered globally, so they work in any server the bot is invited to.
+- **In DMs** — open the Discord Developer Portal → **Installation**, enable **User Install** under Installation Contexts, and set the Install Link to **Discord Provided Link**. Install the app to your account from that link; `/post` and `/account` then work in a DM with the bot.
+- **Hosting** — none. The bot is a Cloudflare Worker; there is no server to keep online.
+
+### 5. Token expiry and renewal
 
 The bot stores the token you connect and does not refresh it on its own. `/account test` checks both tokens against the live APIs at any time.
 

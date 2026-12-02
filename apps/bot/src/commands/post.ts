@@ -17,6 +17,15 @@ export const post = Ix.global(
   {
     name: "post",
     description: "Draft a post for LinkedIn and Instagram",
+    integration_types: [
+      Discord.ApplicationIntegrationType.GUILD_INSTALL,
+      Discord.ApplicationIntegrationType.USER_INSTALL,
+    ],
+    contexts: [
+      Discord.InteractionContextType.GUILD,
+      Discord.InteractionContextType.BOT_DM,
+      Discord.InteractionContextType.PRIVATE_CHANNEL,
+    ],
     options: [
       {
         type: Discord.ApplicationCommandOptionType.STRING,

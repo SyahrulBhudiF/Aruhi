@@ -26,6 +26,15 @@ export const account = Ix.global(
   {
     name: "account",
     description: "Connect the accounts this bot posts to",
+    integration_types: [
+      Discord.ApplicationIntegrationType.GUILD_INSTALL,
+      Discord.ApplicationIntegrationType.USER_INSTALL,
+    ],
+    contexts: [
+      Discord.InteractionContextType.GUILD,
+      Discord.InteractionContextType.BOT_DM,
+      Discord.InteractionContextType.PRIVATE_CHANNEL,
+    ],
     options: [
       {
         type: Discord.ApplicationCommandOptionType.SUB_COMMAND,
