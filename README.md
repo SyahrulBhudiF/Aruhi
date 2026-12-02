@@ -2,16 +2,39 @@
 
 A Discord bot for publishing a caption and image to a LinkedIn personal profile, an Instagram professional account, or both.
 
-Connect your accounts with `/account connect`, then run `/post text:<caption> image:<file>`. Select the platforms in the private preview and click **Publish**. Discord shows a separate result for each platform. Only you can change your draft, and it expires after 24 hours.
+Connect your accounts with `/account connect`, then run `/post text:<caption> image:<file>`. The private preview lists each connected platform with a ✅/⬜ toggle; pick the ones you want and click **Publish**. Discord shows a separate result per platform. Only the person who created the draft can change or publish it, and the draft expires after 24 hours.
+
+## Commands
+
+| Command                                                         | What it does                                                    |
+| --------------------------------------------------------------- | --------------------------------------------------------------- |
+| `/post text:<caption> image:<file>`                             | Create a private draft with platform toggles and Publish/Cancel |
+| `/account connect platform:<LinkedIn\|Instagram> token:<token>` | Store an encrypted token for the calling Discord user           |
+| `/account show`                                                 | Show which platforms are connected, with masked tokens          |
+| `/account test`                                                 | Verify the stored tokens against LinkedIn and Instagram         |
+| `/account disconnect platform:<…>`                              | Remove a stored token                                           |
 
 ## Architecture
 
-A [single Cloudflare Worker](apps/bot/src/worker.ts) verifies Discord's signed HTTP interactions and dispatches them with dfx and Effect. There's no persistent Discord gateway connection. The [Alchemy stack](apps/bot/alchemy.run.ts) defines the Worker and its bindings.
+A [single Cloudflare Worker](apps/bot/src/worker.ts) verifies Discord's signed HTTP interactions and dispatches them with dfx and Effect. There is no persistent Discord gateway connection.
 
-- [DraftState](apps/bot/src/draft-state.ts) coordinates Publish and Cancel per Discord message. It stores the action state; the caption and image stay in the Discord preview.
-- [AccountStore](apps/bot/src/account-store.ts) stores encrypted credentials per Discord user in the Durable Object's transactional storage. A revision check stops concurrent updates from overwriting each other. Workers KV remains a read-only fallback for importing older accounts.
-- [`packages/core`](packages/core) defines the publishing contract. [`packages/linkedin`](packages/linkedin) and [`packages/instagram`](packages/instagram) implement it and report their results independently.
-- [`packages/storage`](packages/storage) prepares JPEGs. It uses a temporary public R2 URL only for Instagram, which fetches the image by URL.
+- **Request boundary.** The Worker checks the Ed25519 signature, rejects timestamps older than five minutes, caps the body at 1 MiB, and reads it with a two-second timeout. Invalid signatures get 401; everything else gets 400.
+- [DraftState](apps/bot/src/draft-state.ts) is a Durable Object per Discord message. It claims Publish or Cancel atomically so a double click cannot post twice, stores the final result, and clears itself after 24 hours.
+- [AccountStore](apps/bot/src/account-store.ts) is a Durable Object per Discord user. It stores AES-GCM-encrypted credentials in transactional storage, binds the ciphertext to the object ID, and uses revision compare-and-swap so concurrent updates cannot overwrite each other. Workers KV is read-only migration input for older accounts.
+- [`packages/core`](packages/core) defines the platform-agnostic publishing contract: `Post`, `Account`, `PublisherService`, `PublishError`, and `publishAll`. [`packages/linkedin`](packages/linkedin) and [`packages/instagram`](packages/instagram) implement the service and report outcomes independently.
+- [`packages/storage`](packages/storage) prepares images and owns R2 I/O. Only drafts that include Instagram get a temporary public R2 URL, because Instagram fetches images by URL; the object is deleted after publishing, and a one-day lifecycle rule catches leftovers.
+- [`apps/bot/src/download.ts`](apps/bot/src/download.ts) accepts only Discord CDN attachment URLs, follows Discord's own redirects, and re-checks the final hostname before reading the bytes.
+
+### Repository layout
+
+```
+apps/bot              Worker, Discord commands, Durable Objects, Alchemy stack
+packages/core         Platform-agnostic contracts and publishAll
+packages/linkedin     LinkedIn publisher (official REST API)
+packages/instagram    Instagram publisher (Unified Login, graph.facebook.com)
+packages/storage      Image preparation and R2
+.agents/skills        Deploy and extension runbooks
+```
 
 ## Develop
 
@@ -19,16 +42,18 @@ A [single Cloudflare Worker](apps/bot/src/worker.ts) verifies Discord's signed H
 pnpm install
 pnpm typecheck
 pnpm test
+pnpm lint
+pnpm format
 ```
 
-`pnpm plan` previews what `pnpm deploy` would change. `pnpm dev` runs the Worker locally with hot reload against the `dev_$USER` stage (its resources are still created in your Cloudflare account).
+`pnpm format:check` verifies formatting without writing. `pnpm plan` previews what `pnpm deploy` would change. `pnpm dev` runs the Worker locally with hot reload against the `dev_$USER` stage (its resources are still created in your Cloudflare account).
 
 ## Set up
 
 ### 1. Discord
 
 1. Create an application at https://discord.com/developers/applications → **New Application**.
-2. Copy `apps/bot/.env.example` to `apps/bot/.env`; it is where the three values below go.
+2. Copy `apps/bot/.env.example` to `apps/bot/.env`; it is where the Discord values and the encryption key go.
 3. On **General Information**, copy the **Application ID** and **Public Key** into `.env`.
 4. On **Bot**, click **Reset Token** and copy the token into `.env`.
 5. Register the slash commands:
@@ -59,11 +84,17 @@ pnpm deploy
 ```
 
 The stack creates the `content-bot` Worker, the `content-images` R2 bucket with public `r2.dev` access, and two SQLite-backed Durable Object namespaces. `DraftState` coordinates actions per message. `AccountStore` stores encrypted tokens per Discord user in the Durable Object's transactional storage; it does not use D1. Only posts selected for Instagram put a temporary JPEG in R2. The Worker removes it after publishing, including on failure; a one-day bucket lifecycle rule removes leftovers. The `content-bot-config` KV binding is read-only migration input for older accounts. Existing KV copies aren't automatically deleted. Verify migration with `/account test` and rotate the old provider tokens before separately retiring the legacy KV data.
-The deploy prints the Worker URL — `https://bot.ryuko.my.id` for this stack (the apex `ryuko.my.id` already has
-its own DNS records, so the bot uses a subdomain).
+The deploy prints the Worker URL — `https://bot.ryuko.my.id` for this stack (the apex `ryuko.my.id` already has its own DNS records, so the bot uses a subdomain).
 
 Paste the URL into Discord → **General Information → Interactions Endpoint URL** and save.
 Discord sends a PING, and the Worker answers it.
+
+Smoke-test the boundary after deploying:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' https://bot.ryuko.my.id/          # 405
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://bot.ryuko.my.id/  # 401
+```
 
 Secrets come from `apps/bot/.env` and are bound on every deploy — there is no `wrangler secret put` step.
 Deploys use the `prod` stage, so the state is the same whichever machine runs them.
@@ -80,6 +111,7 @@ Each person connects their own accounts. Discord processes the command input eve
 /account connect platform:LinkedIn token:<access token>
 /account connect platform:Instagram token:<access token>
 /account show
+/account test
 /account disconnect platform:Instagram
 ```
 
@@ -145,6 +177,14 @@ The bot stores the token you connect and does not refresh it on its own. `/accou
 ```
 
 `/account connect` replaces the saved token for that platform, so there is no need to disconnect first. If a token may have leaked, run `/account disconnect platform:<platform>`, revoke the app's access on the platform, and connect a new token.
+
+## Security notes
+
+- Unsigned or stale interactions are rejected before any handler runs; request bodies are size- and time-bounded.
+- Account tokens are encrypted with AES-GCM in a per-user Durable Object and never displayed back in Discord.
+- Only the draft owner can toggle or publish. The Durable Object claim decides, not the presence of buttons.
+- Downloads are restricted to Discord CDN hosts; redirects are followed only to those hosts, and images are type- and size-limited before conversion.
+- Provider failures become safe messages; tokens, signed URLs, and provider payloads are not echoed to Discord.
 
 ## License
 
