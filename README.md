@@ -3,8 +3,8 @@
 Post to LinkedIn and Instagram from Discord.
 
 1. Run `/post text:<caption> image:<file>` in Discord.
-2. The bot shows a preview with **Publish** and **Cancel** buttons.
-3. **Publish** posts to every platform you connected and replies with one result line per platform.
+2. The bot shows a preview with a ✅/⬜ button per connected platform, plus **Publish** and **Cancel**.
+3. Toggle the platforms you want, then **Publish**; it replies with one result line per selected platform.
 
 Each Discord user connects their own accounts with `/account connect`, so one bot can serve several people
 without sharing tokens. Only the person who ran `/post` can press **Publish** on that draft.

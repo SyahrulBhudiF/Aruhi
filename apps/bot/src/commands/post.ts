@@ -1,17 +1,13 @@
 import { Effect } from "effect"
-import { Discord, Ix, UI } from "dfx"
-import { connectedPlatforms, loadAccount, platformLabel } from "../accounts.ts"
+import { Discord, Ix } from "dfx"
+import { connectedPlatforms, loadAccount } from "../accounts.ts"
+import { draftComponents, draftFooter } from "../draft.ts"
 import { Env } from "../env.ts"
 import { CHANNEL_MESSAGE, say, userId } from "../responses.ts"
 
 const MAX_CAPTION = 2200 // Instagram's limit; LinkedIn allows more
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"]
-
-const buttons = UI.row([
-  UI.button({ custom_id: "publish", label: "Publish", style: Discord.ButtonStyleTypes.SUCCESS }),
-  UI.button({ custom_id: "cancel", label: "Cancel", style: Discord.ButtonStyleTypes.SECONDARY }),
-])
 
 export const post = Ix.global(
   {
@@ -70,12 +66,10 @@ export const post = Ix.global(
             {
               description: text,
               image: { url },
-              footer: {
-                text: `Draft for ${platforms.map(platformLabel).join(" + ")} — nothing is posted yet`,
-              },
+              footer: { text: draftFooter(platforms) },
             },
           ],
-          components: [buttons],
+          components: draftComponents(platforms, platforms),
         },
       } as const
     }),
