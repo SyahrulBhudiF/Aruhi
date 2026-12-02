@@ -1,11 +1,12 @@
 import { Effect, Schema, Stream } from "effect"
-import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpClient from "effect/http/HttpClient"
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, readImageBytes } from "@cm/storage"
 
 export class DownloadError extends Schema.TaggedError<DownloadError>()("DownloadError", {
   message: Schema.String,
 }) {}
+
+const ALLOWED_HOSTS = new Set(["cdn.discordapp.com", "media.discordapp.net"])
 
 const attachmentUrl = Schema.decodeUnknownOption(
   Schema.URLFromString.check(
@@ -38,6 +39,11 @@ export const download = Effect.fn("download")(
       return yield* new DownloadError({
         message: `Discord returned ${response.status}. The draft may be too old, run /post again.`,
       })
+    // Discord's CDN may redirect between its own hosts; never follow a redirect elsewhere.
+    if (!ALLOWED_HOSTS.has(new URL(response.url).hostname))
+      return yield* new DownloadError({
+        message: "The Discord attachment redirected somewhere unexpected.",
+      })
     const contentType = (response.headers["content-type"] ?? "").split(";")[0] ?? ""
     if (!IMAGE_TYPES.includes(contentType))
       return yield* new DownloadError({
@@ -55,7 +61,6 @@ export const download = Effect.fn("download")(
       ),
     )
   },
-  Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
   Effect.scoped,
   Effect.timeoutOrElse({
     duration: "7 seconds",
