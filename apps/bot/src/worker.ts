@@ -20,6 +20,7 @@ const respond = async (request: Request, env: WorkerEnv, ctx: ExecutionContext) 
     const background = Layer.succeed(Background, {
       run: (work) => void ctx.waitUntil(Effect.runPromiseWith(context)(work)),
     })
+
     return yield* handle({ headers, body }).pipe(Effect.provide(background))
   }).pipe(
     Effect.map((r) => Response.json(r)),

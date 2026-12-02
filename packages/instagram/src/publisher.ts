@@ -28,7 +28,7 @@ const PublishedMedia = Schema.Struct({ id: Schema.String })
 const MediaPermalink = Schema.Struct({ permalink: Schema.optional(Schema.String) })
 
 export class Instagram extends Context.Service<Instagram, PublisherService>()(
-  "cm/instagram/Instagram",
+  "aruhi/instagram/Instagram",
 ) {
   static readonly layer = (config: InstagramConfig) =>
     Layer.effect(
@@ -55,6 +55,7 @@ export class Instagram extends Context.Service<Instagram, PublisherService>()(
               message:
                 "No Instagram account is shared with this token. Add the account to the app's business portfolio and generate a new token.",
             })
+
           return { id: String(first.id), name: String(first.username ?? "") }
         })
 
@@ -113,6 +114,7 @@ export class Instagram extends Context.Service<Instagram, PublisherService>()(
               MediaPermalink,
             )
             .pipe(Effect.orElseSucceed(() => ({ permalink: undefined })))
+
           return { platform: "instagram", url: permalink.permalink } satisfies Published
         })
 

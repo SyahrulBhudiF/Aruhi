@@ -31,14 +31,18 @@ it("uploads the image then creates the post", async () => {
       )
     if (request.url.endsWith("/v2/userinfo")) return reply(200, { sub: "abc" })
     if (request.url.includes("initializeUpload"))
-      return reply(200, { value: { uploadUrl: "https://upload.example/u", image: "urn:li:image:1" } })
+      return reply(200, {
+        value: { uploadUrl: "https://upload.example/u", image: "urn:li:image:1" },
+      })
     if (request.url.startsWith("https://upload.example")) return reply(201, {})
+
     return reply(201, {}, { "x-restli-id": "urn:li:share:99" })
   })
 
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       const linkedin = yield* LinkedIn
+
       return yield* linkedin.publish({
         text: "hello_world",
         image: { bytes: new Uint8Array([1]), url: "u" },

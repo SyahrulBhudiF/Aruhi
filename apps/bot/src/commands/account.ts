@@ -9,7 +9,6 @@ import {
   platformLabel,
   saveAccount,
   type AccountConfig,
-  type Platform,
 } from "../accounts.ts"
 import { Env } from "../env.ts"
 import { say, userId } from "../responses.ts"
@@ -76,8 +75,7 @@ export const account = Ix.global(
         const id = userId(i.interaction)
         if (!id) return say("Could not read your Discord user ID.")
         const platform = i.optionValue("platform")
-        if (platform !== "linkedin" && platform !== "instagram")
-          return say("Unknown platform.")
+        if (platform !== "linkedin" && platform !== "instagram") return say("Unknown platform.")
         const token = i.optionValue("token").trim()
         if (token.length < 10) return say("That does not look like an access token.")
         const loaded = yield* loadAccount(env.CONFIG, id).pipe(Effect.result)
@@ -87,6 +85,7 @@ export const account = Ix.global(
           [platform]: token,
         }).pipe(Effect.result)
         if (Result.isFailure(saved)) return say(saved.failure.message)
+
         return say(`✅ ${platformLabel(platform)} connected. Run /post when you are ready.`)
       }),
 
@@ -99,8 +98,12 @@ export const account = Ix.global(
         const current = loaded.success
         const lines = PLATFORMS.map((p) => {
           const token = current[p.value]
-          return token ? `✅ **${p.name}** — \`${maskToken(token)}\`` : `⚪ **${p.name}** — not connected`
+
+          return token
+            ? `✅ **${p.name}** — \`${maskToken(token)}\``
+            : `⚪ **${p.name}** — not connected`
         })
+
         return say(lines.join("\n"))
       }),
 
@@ -109,8 +112,7 @@ export const account = Ix.global(
         const id = userId(i.interaction)
         if (!id) return say("Could not read your Discord user ID.")
         const platform = i.optionValue("platform")
-        if (platform !== "linkedin" && platform !== "instagram")
-          return say("Unknown platform.")
+        if (platform !== "linkedin" && platform !== "instagram") return say("Unknown platform.")
         const loaded = yield* loadAccount(env.CONFIG, id).pipe(Effect.result)
         if (Result.isFailure(loaded)) return say(loaded.failure.message)
         const current = loaded.success
@@ -121,6 +123,7 @@ export const account = Ix.global(
             : { linkedin: current.linkedin }
         const saved = yield* saveAccount(env.CONFIG, id, next).pipe(Effect.result)
         if (Result.isFailure(saved)) return say(saved.failure.message)
+
         return say(`Removed ${platformLabel(platform)}.`)
       }),
 

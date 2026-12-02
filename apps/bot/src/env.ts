@@ -12,10 +12,10 @@ export interface WorkerEnv extends StorageEnv {
   readonly INSTAGRAM_API_VERSION: string
 }
 
-export class Env extends Context.Service<Env, WorkerEnv>()("cm/Env") {}
+export class Env extends Context.Service<Env, WorkerEnv>()("aruhi/Env") {}
 
 /** Lets a handler answer Discord now and keep working afterwards (`ctx.waitUntil`). */
 export class Background extends Context.Service<
   Background,
   { readonly run: (work: Effect.Effect<void>) => void }
->()("cm/Background") {}
+>()("aruhi/Background") {}

@@ -11,7 +11,9 @@ const ok: Publisher = {
 const bad: Publisher = {
   platform: "instagram",
   publish: () =>
-    Effect.fail(new PublishError({ platform: "instagram", reason: "auth", message: "token expired" })),
+    Effect.fail(
+      new PublishError({ platform: "instagram", reason: "auth", message: "token expired" }),
+    ),
 }
 
 it("one platform failing does not block the other", async () => {

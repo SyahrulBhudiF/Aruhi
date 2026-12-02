@@ -21,5 +21,6 @@ export const download = Effect.fn("download")(function* (url: string) {
     ),
   )
   const contentType = (response.headers["content-type"] ?? "").split(";")[0] ?? ""
+
   return { bytes, contentType }
 })

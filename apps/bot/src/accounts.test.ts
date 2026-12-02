@@ -4,6 +4,7 @@ import { connectedPlatforms, loadAccount, saveAccount } from "./accounts.ts"
 
 const memoryKv = () => {
   const data = new Map<string, string>()
+
   return {
     get: async (key: string) => data.get(key) ?? null,
     put: async (key: string, value: string) => {

@@ -40,13 +40,16 @@ export const hostImage = Effect.fn("hostImage")(function* (
         format: "image/jpeg",
         quality: 90,
       })
+
       return new Uint8Array(await out.response().arrayBuffer())
     })
   }
+
   const key = `${crypto.randomUUID()}.jpg`
   yield* attempt("Could not store the image", () =>
     env.BUCKET.put(key, jpeg, { httpMetadata: { contentType: "image/jpeg" } }),
   )
+
   return { image: { bytes: jpeg, url: `${env.R2_PUBLIC_URL}/${key}` }, key }
 })
 

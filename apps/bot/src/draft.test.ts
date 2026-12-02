@@ -14,10 +14,12 @@ describe("selectionOf", () => {
   })
 })
 
-describe("draftComponents", () => {
-  const ids = (row: { components: ReadonlyArray<unknown> }) =>
-    row.components.map((c) => ("custom_id" in (c as object) ? (c as { custom_id: string }).custom_id : ""))
+const ids = (row: { components: ReadonlyArray<unknown> }) =>
+  row.components.map((c) =>
+    "custom_id" in (c as object) ? (c as { custom_id: string }).custom_id : "",
+  )
 
+describe("draftComponents", () => {
   it("offers a toggle per connected platform and encodes the selection", () => {
     const rows = draftComponents(["linkedin", "instagram"], ["linkedin", "instagram"])
     expect(rows).toHaveLength(2)

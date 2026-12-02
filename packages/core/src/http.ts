@@ -24,26 +24,27 @@ export interface PlatformClientService {
  * of coming back as `any`.
  */
 export class PlatformClient extends Context.Service<PlatformClient, PlatformClientService>()(
-  "cm/PlatformClient",
+  "aruhi/PlatformClient",
 ) {
   static readonly layer = (platform: Platform) =>
     Layer.effect(
       PlatformClient,
       Effect.gen(function* () {
-        const client = (yield* HttpClient.HttpClient).pipe(
-          HttpClient.retryTransient({ times: 2 }),
-        )
+        const client = (yield* HttpClient.HttpClient).pipe(HttpClient.retryTransient({ times: 2 }))
 
         const execute = Effect.fn("PlatformClient.execute")(function* (
           request: HttpClientRequest.HttpClientRequest,
         ) {
-          const response = yield* client.execute(request).pipe(
-            Effect.mapError(
-              (e) => new PublishError({ platform, reason: "network", message: e.message }),
-            ),
-          )
+          const response = yield* client
+            .execute(request)
+            .pipe(
+              Effect.mapError(
+                (e) => new PublishError({ platform, reason: "network", message: e.message }),
+              ),
+            )
           if (response.status >= 200 && response.status < 300) return response
           const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""))
+
           return yield* new PublishError({
             platform,
             reason: reasonForStatus(response.status),
@@ -64,8 +65,7 @@ export class PlatformClient extends Context.Service<PlatformClient, PlatformClie
                 Effect.flatMap((body) =>
                   Schema.decodeUnknownEffect(schema)(body).pipe(
                     Effect.mapError(
-                      (e) =>
-                        new PublishError({ platform, reason: "rejected", message: e.message }),
+                      (e) => new PublishError({ platform, reason: "rejected", message: e.message }),
                     ),
                   ),
                 ),

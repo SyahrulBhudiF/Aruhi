@@ -13,6 +13,7 @@ import { UPDATE_MESSAGE, say, userId } from "../responses.ts"
 /** Reads the draft back from the preview message, so the bot keeps no state. */
 const draftOf = (i: Discord.APIMessageComponentInteraction) => {
   const embed = i.message.embeds[0]
+
   return embed?.description && embed.image?.url
     ? { text: embed.description, imageUrl: embed.image.url }
     : undefined
@@ -35,9 +36,7 @@ export const publish = Ix.messageComponent(
       return say("Connect an account first: `/account connect platform:LinkedIn token:…`.")
     // Drafts created before the platform toggles have a plain `publish` button.
     const selection =
-      interaction.data.custom_id === "publish"
-        ? platforms
-        : selectionOf(interaction.data.custom_id)
+      interaction.data.custom_id === "publish" ? platforms : selectionOf(interaction.data.custom_id)
     const chosen = platforms.filter((p) => selection.includes(p))
     if (chosen.length === 0) return say("Pick at least one platform first.")
     const draft = draftOf(interaction)
@@ -65,9 +64,10 @@ export const publish = Ix.messageComponent(
           instagram: env.INSTAGRAM_API_VERSION,
         })).filter((p) => chosen.includes(p.platform))
         // Delete the R2 copy once both platforms have fetched it, success or failure.
-        const results = yield* publishAll(publishers, { text: draft.text, image: hosted.image }).pipe(
-          Effect.ensuring(deleteImage(env, hosted.key).pipe(Effect.ignore)),
-        )
+        const results = yield* publishAll(publishers, {
+          text: draft.text,
+          image: hosted.image,
+        }).pipe(Effect.ensuring(deleteImage(env, hosted.key).pipe(Effect.ignore)))
         yield* edit(describeResult(publishers, results))
       }).pipe(
         Effect.catchTags({

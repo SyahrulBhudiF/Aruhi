@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn"
+  },
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "**/.alchemy/**",
+    "**/.turbo/**",
+    "**/.wrangler/**",
+    "**/dist/**"
+  ],
+  "rules": {
+    "eslint/no-underscore-dangle": [
+      "warn",
+      {
+        "allow": ["_tag", "_envCheck"]
+      }
+    ]
+  }
+}

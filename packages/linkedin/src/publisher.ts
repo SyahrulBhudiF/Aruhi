@@ -24,8 +24,15 @@ const InitializeUpload = Schema.Struct({
   }),
 })
 
+const bodyJson = (req: Req.HttpClientRequest, body: unknown) =>
+  Req.bodyJson(req, body).pipe(
+    Effect.mapError(
+      (e) => new PublishError({ platform: "linkedin", reason: "rejected", message: e.message }),
+    ),
+  )
+
 export class LinkedIn extends Context.Service<LinkedIn, PublisherService>()(
-  "cm/linkedin/LinkedIn",
+  "aruhi/linkedin/LinkedIn",
 ) {
   static readonly layer = (config: LinkedInConfig) =>
     Layer.effect(
@@ -43,20 +50,13 @@ export class LinkedIn extends Context.Service<LinkedIn, PublisherService>()(
             }),
           )
 
-        const bodyJson = (req: Req.HttpClientRequest, body: unknown) =>
-          Req.bodyJson(req, body).pipe(
-            Effect.mapError(
-              (e) =>
-                new PublishError({ platform: "linkedin", reason: "rejected", message: e.message }),
-            ),
-          )
-
         /** Resolves the member behind the token — also proves the token still works. */
         const whoAmI = Effect.fn("LinkedIn.whoAmI")(function* () {
           const me = yield* http.json(
             Req.get(`${API}/v2/userinfo`).pipe(Req.bearerToken(token)),
             UserInfo,
           )
+
           return { id: me.sub, name: me.name ?? "" }
         })
 
@@ -96,6 +96,7 @@ export class LinkedIn extends Context.Service<LinkedIn, PublisherService>()(
             }),
           )
           const urn = created.headers["x-restli-id"]
+
           return {
             platform: "linkedin",
             url: urn ? `https://www.linkedin.com/feed/update/${urn}` : undefined,

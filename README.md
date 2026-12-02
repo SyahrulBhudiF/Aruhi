@@ -34,6 +34,7 @@ pnpm test
 ## Set up
 
 ### 1. Discord
+
 1. Create an application at https://discord.com/developers/applications → **New Application**.
 2. Copy `apps/bot/.env.example` to `apps/bot/.env`; it is where the three values below go.
 3. On **General Information**, copy the **Application ID** and **Public Key** into `.env`.
@@ -47,17 +48,22 @@ pnpm test
    `https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot+applications.commands&permissions=2048`
 
 ### 2. Cloudflare (Alchemy)
+
 Authenticate once — OAuth in the browser, or paste an API token:
+
 ```sh
 pnpm --filter @cm/bot exec alchemy profile edit --add Cloudflare
 ```
+
 In CI, set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` instead.
 
 Then deploy:
+
 ```sh
 pnpm plan     # preview the changes
 pnpm deploy
 ```
+
 The stack creates the `content-bot` Worker, the `content-images` R2 bucket with public `r2.dev` access, and the
 `content-bot-config` KV namespace that holds each user's tokens. It wires `R2_PUBLIC_URL` to the bucket
 automatically. A successful post deletes its image from the bucket as soon as both platforms have fetched it;
@@ -75,6 +81,7 @@ Deploys use the `prod` stage, so the state is the same whichever machine runs th
 To delete everything the stack created: `pnpm --filter @cm/bot destroy`.
 
 ### 3. Connect accounts (in Discord)
+
 Each person connects their own accounts. The reply is private, and the token is stored under their Discord user ID
 in the KV namespace — never in the repository.
 
@@ -88,6 +95,7 @@ in the KV namespace — never in the repository.
 `/post` then publishes only to the platforms that user connected.
 
 **LinkedIn (personal profile)**
+
 1. Create the app at https://www.linkedin.com/developers/apps → **Create app**.
    - **LinkedIn Page**: every app must be owned by a Page you administer (create one free at https://www.linkedin.com/company/setup/new). The Page only owns the app — posts still go to your personal profile, not the Page.
    - Fill **Privacy policy URL** (any `https://` URL) and **App logo**, then **Create app**.
@@ -105,6 +113,7 @@ The token lasts **60 days**. Personal apps cannot refresh it, so generate a new 
 `LINKEDIN_API_VERSION` defaults to `202611` (`YYYYMM`) and must be a version LinkedIn still supports; update it about once a year.
 
 **Instagram (Business or Creator)**
+
 1. Use an Instagram **Business or Creator** account and make it **public** (Instagram → Settings → Account privacy). Meta only issues tokens for public professional accounts.
 2. Create a **business portfolio** at https://business.facebook.com and add the Instagram account: **Settings → Accounts → Instagram accounts → Add**. The portfolio is free; business verification is only needed for Advanced Access, not for your own account.
 3. Create a **Business** app at https://developers.facebook.com/apps with the use case **Manage messaging & content on Instagram**, and connect the business portfolio when asked. Meta now forces **Unified Login** for new apps — the old “API setup with Instagram login” option no longer exists.
@@ -133,11 +142,13 @@ The bot calls `graph.facebook.com`, resolves the account shared with the token v
 The bot stores the token you connect and does not refresh it on its own. `/account test` checks both tokens against the live APIs at any time.
 
 **LinkedIn** — the developer-portal token lasts **60 days**, and personal apps cannot refresh it. When `/account test` reports a LinkedIn auth error, generate a new token at https://www.linkedin.com/developers/tools/oauth/token-generator (same app, scopes `openid profile w_member_social`) and run:
+
 ```
 /account connect platform:LinkedIn token:<new token>
 ```
 
 **Instagram** — a Unified Login system-user token uses the expiry chosen in the configuration; the default **Never** does not expire. If it stops working (for example after removing the app from the business portfolio, moving the Instagram account, or changing permissions), generate a new token under **API setup with Unified login → Generate access tokens** and run:
+
 ```
 /account connect platform:Instagram token:<new token>
 ```

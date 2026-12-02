@@ -5,9 +5,8 @@ import { platformLabel, type Platform } from "./accounts.ts"
 export const selectionOf = (customId: string): ReadonlyArray<Platform> => {
   const [, first, third] = customId.split(":")
   const list = third ?? first ?? ""
-  return list
-    .split(",")
-    .filter((p): p is Platform => p === "linkedin" || p === "instagram")
+
+  return list.split(",").filter((p): p is Platform => p === "linkedin" || p === "instagram")
 }
 
 type DraftMessage = Discord.APIMessageComponentInteraction["message"]
@@ -41,6 +40,7 @@ export const draftComponents = (
       ),
     )
   }
+
   rows.push(
     UI.row([
       UI.button({
@@ -55,5 +55,6 @@ export const draftComponents = (
       }),
     ]),
   )
+
   return rows
 }

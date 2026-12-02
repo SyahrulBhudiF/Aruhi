@@ -35,6 +35,7 @@ export const loadAccount = Effect.fnUntraced(function* (kv: KVNamespace, userId:
     catch: (e) => new AccountError({ message: `Could not read account settings: ${String(e)}` }),
   })
   if (raw === null) return {}
+
   return yield* decodeAccount(raw).pipe(
     Effect.mapError(
       (e) => new AccountError({ message: `Stored account settings are invalid: ${e.message}` }),
