@@ -156,3 +156,34 @@ it("closes an owned draft on cancel and will not publish cancelled or expired dr
   ).toMatchObject({ type: 4, data: { content: expect.stringContaining("Only the owner") } })
   expect(wait).toHaveLength(0)
 })
+
+it("acknowledges /account test before checking the providers", async () => {
+  const { send, wait } = fixture()
+  const calls: Array<{ method: string; url: string }> = []
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const incoming = input instanceof Request ? input : new Request(input, init)
+    calls.push({ method: incoming.method, url: incoming.url })
+    return Response.json({})
+  })
+  const interaction = {
+    id: snowflake(),
+    application_id: "1234",
+    type: 2,
+    token: "fixture-interaction-token",
+    data: {
+      id: "account-command",
+      name: "account",
+      type: 1,
+      options: [{ name: "test", type: 1 }],
+    },
+    user: { id: owner },
+  }
+
+  const response = await send(await request(interaction))
+  expect(await response.json()).toEqual({ type: 5, data: { flags: 64 } })
+  expect(wait).toHaveLength(1)
+  await Promise.all(wait)
+  expect(calls.some((call) => call.method === "PATCH" && call.url.includes("/webhooks/"))).toBe(
+    true,
+  )
+})
