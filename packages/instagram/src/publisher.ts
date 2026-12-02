@@ -11,7 +11,7 @@ export interface InstagramConfig {
   readonly pollInterval?: Effect.Effect<void>
 }
 
-const HOST = "https://graph.instagram.com"
+const HOST = "https://graph.facebook.com"
 const MAX_POLLS = 10
 
 const fail = (reason: PublishError["reason"], message: string) =>
@@ -19,12 +19,23 @@ const fail = (reason: PublishError["reason"], message: string) =>
 
 /** Resolves the professional account behind a token — also proves the token still works. */
 export const whoAmI = (accessToken: Redacted.Redacted, apiVersion: string) =>
-  json(
-    "instagram",
-    Req.get(`${HOST}/${apiVersion}/me`).pipe(
-      Req.setUrlParams({ fields: "user_id,username", access_token: Redacted.value(accessToken) }),
-    ),
-  )
+  Effect.gen(function* () {
+    // Unified Login tokens are business integration system-user tokens: `/me` is the
+    // system user, so the Instagram account is the one shared with the app.
+    const accounts = yield* json(
+      "instagram",
+      Req.get(`${HOST}/${apiVersion}/me/assigned_instagram_accounts`).pipe(
+        Req.setUrlParams({ fields: "id,username", access_token: Redacted.value(accessToken) }),
+      ),
+    )
+    const first = Array.isArray(accounts.data) ? accounts.data[0] : undefined
+    if (!first)
+      return yield* fail(
+        "auth",
+        "No Instagram account is shared with this token. Add the account to the app's business portfolio and generate a new token.",
+      )
+    return { id: String(first.id), username: String(first.username ?? "") }
+  })
 
 export const makeInstagram = (
   config: InstagramConfig,
@@ -38,7 +49,7 @@ export const makeInstagram = (
     const publish = (post: Post): Effect.Effect<Published, PublishError> =>
       Effect.gen(function* () {
         const me = yield* whoAmI(config.accessToken, config.apiVersion)
-        const igUser = String(me.user_id)
+        const igUser = me.id
 
         // 1. Container: Instagram downloads the JPEG from our public URL.
         const container = yield* json(

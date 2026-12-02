@@ -15,7 +15,8 @@ const run = (statusCodes: string[]) => {
     calls.push(`${request.method} ${u.pathname}`)
     const reply = (data: unknown, status = 200) =>
       Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(data), { status })))
-    if (u.pathname.endsWith("/me")) return reply({ user_id: "42" })
+    if (u.pathname.endsWith("/me/assigned_instagram_accounts"))
+      return reply({ data: [{ id: "42", username: "test" }] })
     if (u.pathname.endsWith("/42/media")) {
       expect(param(request.urlParams, "image_url")).toBe("https://img/x.jpg")
       expect(param(request.urlParams, "caption")).toBe("hi & bye #tag")

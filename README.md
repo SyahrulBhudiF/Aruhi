@@ -105,11 +105,12 @@ The token lasts **60 days**. Personal apps cannot refresh it, so generate a new 
 
 **Instagram (Business or Creator)**
 1. Use an Instagram **Business or Creator** account.
-2. Create a **Business** app at https://developers.facebook.com/apps, then open **Instagram → API setup with Instagram business login**.
-3. Connect your Instagram account and click **Generate token** next to it. The token is long-lived (60 days) and includes `instagram_business_basic` and `instagram_business_content_publish`.
-4. Run `/account connect platform:Instagram token:<token>`.
+2. Create a **Business** app at https://developers.facebook.com/apps and add the use case **Manage messaging & content on Instagram**. Meta now forces **Unified Login** for new apps, so the app must be owned by a **business portfolio** (create one if prompted).
+3. In **Use cases → Manage messaging & content on Instagram → Customize → API setup with Unified login**, create a configuration with a **system-user access token**, the **Instagram account** asset, and the permissions `instagram_basic` + `instagram_content_publish` (add `instagram_manage_comments` / `instagram_manage_messages` if you want them). Set a redirect URL (any HTTPS URL you control) and save.
+4. Under **Generate access tokens**, add your Instagram account as an **Instagram Tester**, accept the invite in Instagram (Settings → Website permissions → Apps and websites → Tester invites), then **Generate token** and copy the system-user token.
+5. Run `/account connect platform:Instagram token:<token>`.
 
-Instagram allows 100 API posts per 24 hours.
+The bot calls `graph.facebook.com`, finds the Instagram account shared with the token, and publishes there. Instagram allows 100 API posts per 24 hours.
 
 ## Not verified against the real services
 
