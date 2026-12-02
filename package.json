@@ -1,6 +1,7 @@
 {
   "name": "content-management",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",

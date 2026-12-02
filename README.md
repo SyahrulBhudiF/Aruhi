@@ -161,3 +161,7 @@ The Discord flow was tested locally with signed fake interactions and a fake Dis
 published to LinkedIn and Instagram through their official APIs, and the stack is deployed at
 `https://bot.ryuko.my.id`. The LinkedIn and Instagram calls are also covered by unit tests with fake responses.
 APIs change, so expect small fixes over time.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
