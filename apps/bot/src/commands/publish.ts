@@ -42,7 +42,7 @@ export const publish = Ix.messageComponent(
     const edit = (content: string) =>
       rest
         .updateOriginalWebhookMessage(env.DISCORD_APPLICATION_ID, interaction.token, {
-          payload: { content, components: [] },
+          payload: { content, embeds: [], components: [] },
         })
         .pipe(Effect.ignore)
 
@@ -65,7 +65,7 @@ export const publish = Ix.messageComponent(
     // Replacing the buttons right away also stops a second click from posting twice.
     return {
       type: UPDATE_MESSAGE,
-      data: { content: "⏳ Publishing…", components: [] },
+      data: { content: "⏳ Publishing…", embeds: [], components: [] },
     } as const
   }),
 )
