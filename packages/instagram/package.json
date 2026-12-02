@@ -1,0 +1,9 @@
+{
+  "name": "@cm/instagram",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc", "test": "vitest run --passWithNoTests" },
+  "dependencies": { "@cm/core": "workspace:*", "effect": "catalog:" },
+  "devDependencies": { "typescript": "catalog:", "vitest": "catalog:" }
+}
