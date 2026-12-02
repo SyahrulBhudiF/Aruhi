@@ -15,6 +15,16 @@ export default Alchemy.Stack(
     const images = yield* Cloudflare.R2.Bucket("ContentImages", {
       name: "content-images",
       publicAccess: true,
+      // Post images are only needed while the platforms fetch them.
+      lifecycleRules: [
+        {
+          id: "expire-post-images",
+          enabled: true,
+          deleteObjectsTransition: {
+            condition: { type: "Age", maxAge: 60 * 60 * 24 * 30 },
+          },
+        },
+      ],
     })
 
     // Per-Discord-user LinkedIn/Instagram tokens live here.
