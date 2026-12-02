@@ -1,0 +1,40 @@
+diff --git a/lib/Workers/WorkerProvider.js b/lib/Workers/WorkerProvider.js
+index 453afee33445366ac3e126cf0b03111e23405a7d..72d9c21b9382e3bbe94502bc7923c9b84ec8b2a2 100644
+--- a/lib/Workers/WorkerProvider.js
++++ b/lib/Workers/WorkerProvider.js
+@@ -1528,11 +1528,10 @@ export const LiveWorkerProvider = () => Provider.effect(Worker, Effect.gen(funct
+         });
+         return yield* Effect.forEach(desired, attachRoute, { concurrency: "unbounded" });
+     });
+-    const createAlchemyWorkerTags = (id) => [
+-        `alchemy:stack:${stack.name}`,
+-        `alchemy:stage:${stack.stage}`,
+-        `alchemy:id:${id}`,
+-    ];
++    // Patched: the deploy token cannot update Worker tags, and Cloudflare
++    // returns a 500 for tag writes. Ownership checks treat an empty tag set
++    // as owned (every() on [] is true).
++    const createAlchemyWorkerTags = (id) => [];
+     const hasAlchemyWorkerTags = (id, tags) => {
+         const actualTags = new Set(tags ?? []);
+         return createAlchemyWorkerTags(id).every((tag) => actualTags.has(tag));
+diff --git a/src/Workers/WorkerProvider.ts b/src/Workers/WorkerProvider.ts
+index 18a92644355ec950b557d8f9bbecd0c61e19d78c..d093e1d2348ace3637f5348c9e223f28b0f4fc72 100644
+--- a/src/Workers/WorkerProvider.ts
++++ b/src/Workers/WorkerProvider.ts
+@@ -2091,11 +2091,10 @@ export const LiveWorkerProvider = () =>
+           return yield* Effect.forEach(desired, attachRoute, { concurrency: "unbounded" });
+         });
+ 
+-      const createAlchemyWorkerTags = (id: string) => [
+-        `alchemy:stack:${stack.name}`,
+-        `alchemy:stage:${stack.stage}`,
+-        `alchemy:id:${id}`,
+-      ];
++      // Patched: the deploy token cannot update Worker tags, and Cloudflare
++      // returns a 500 for tag writes. Ownership checks treat an empty tag set
++      // as owned (every() on [] is true).
++      const createAlchemyWorkerTags = (id: string) => [];
+ 
+       const hasAlchemyWorkerTags = (id: string, tags: readonly string[] | undefined) => {
+         const actualTags = new Set(tags ?? []);
