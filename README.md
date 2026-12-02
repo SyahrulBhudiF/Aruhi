@@ -104,13 +104,22 @@ The token lasts **60 days**. Personal apps cannot refresh it, so generate a new 
 `LINKEDIN_API_VERSION` defaults to `202611` (`YYYYMM`) and must be a version LinkedIn still supports; update it about once a year.
 
 **Instagram (Business or Creator)**
-1. Use an Instagram **Business or Creator** account.
-2. Create a **Business** app at https://developers.facebook.com/apps and add the use case **Manage messaging & content on Instagram**. Meta now forces **Unified Login** for new apps, so the app must be owned by a **business portfolio** (create one if prompted).
-3. In **Use cases → Manage messaging & content on Instagram → Customize → API setup with Unified login**, create a configuration with a **system-user access token**, the **Instagram account** asset, and the permissions `instagram_basic` + `instagram_content_publish` (add `instagram_manage_comments` / `instagram_manage_messages` if you want them). Set a redirect URL (any HTTPS URL you control) and save.
-4. Under **Generate access tokens**, add your Instagram account as an **Instagram Tester**, accept the invite in Instagram (Settings → Website permissions → Apps and websites → Tester invites), then **Generate token** and copy the system-user token.
-5. Run `/account connect platform:Instagram token:<token>`.
+1. Use an Instagram **Business or Creator** account and make it **public** (Instagram → Settings → Account privacy). Meta only issues tokens for public professional accounts.
+2. Create a **business portfolio** at https://business.facebook.com and add the Instagram account: **Settings → Accounts → Instagram accounts → Add**. The portfolio is free; business verification is only needed for Advanced Access, not for your own account.
+3. Create a **Business** app at https://developers.facebook.com/apps with the use case **Manage messaging & content on Instagram**, and connect the business portfolio when asked. Meta now forces **Unified Login** for new apps — the old “API setup with Instagram login” option no longer exists.
+4. In **Use cases → Manage messaging & content on Instagram → Customize → API setup with Unified login**:
+   - Click **Create new configuration** (system-user access token).
+   - Assets: the **Instagram account** (the ad account is optional).
+   - Permissions: `instagram_basic` + `instagram_content_publish` (`instagram_manage_comments` / `instagram_manage_messages` optional).
+   - Set the **redirect URL** (any HTTPS URL you control, e.g. `https://bot.ryuko.my.id`) and save.
+5. Add the account as an **Instagram Tester**:
+   - **App roles → Roles → Add People**, select **Tester** and **Instagram Tester**.
+   - Search the Instagram username, pick the account from the dropdown, and add it.
+   - Accept the invite **in a browser** at instagram.com (the mobile app does not show it): **Settings → Website permissions → Apps and websites → Tester invites**. The dashboard status turns **Active**.
+6. In **API setup with Unified login → 2. Generate access tokens**, click **Generate token** next to the account, log in, pick the business portfolio and the Instagram account (skip the ad account), and copy the token — it is shown only once.
+7. Run `/account connect platform:Instagram token:<token>` and check it with `/account test`.
 
-The bot calls `graph.facebook.com`, finds the Instagram account shared with the token, and publishes there. Instagram allows 100 API posts per 24 hours.
+The bot calls `graph.facebook.com`, resolves the account shared with the token via `/me/assigned_instagram_accounts`, and publishes there. Instagram allows 100 API posts per 24 hours.
 
 ## Not verified against the real services
 
