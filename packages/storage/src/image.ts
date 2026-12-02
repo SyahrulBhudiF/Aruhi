@@ -16,6 +16,11 @@ const attempt = <A>(message: string, f: () => Promise<A>) =>
     catch: (e) => new ImageError({ message: `${message}: ${e instanceof Error ? e.message : String(e)}` }),
   })
 
+export interface HostedImage {
+  readonly image: Image
+  readonly key: string
+}
+
 /**
  * Turns the uploaded file into a JPEG on a public URL.
  * Instagram only accepts JPEG, and it downloads the image from a URL instead of taking bytes.
@@ -24,7 +29,7 @@ export const hostImage = (
   env: StorageEnv,
   bytes: Uint8Array,
   contentType: string,
-): Effect.Effect<Image, ImageError> =>
+): Effect.Effect<HostedImage, ImageError> =>
   Effect.gen(function* () {
     let jpeg = bytes
     if (contentType !== "image/jpeg") {
@@ -38,5 +43,9 @@ export const hostImage = (
     yield* attempt("Could not store the image", () =>
       env.BUCKET.put(key, jpeg, { httpMetadata: { contentType: "image/jpeg" } }),
     )
-    return { bytes: jpeg, url: `${env.R2_PUBLIC_URL}/${key}` }
+    return { image: { bytes: jpeg, url: `${env.R2_PUBLIC_URL}/${key}` }, key }
   })
+
+/** Removes a post image once every platform has fetched it. */
+export const deleteImage = (env: StorageEnv, key: string): Effect.Effect<void, ImageError> =>
+  attempt("Could not delete the image", () => env.BUCKET.delete(key))

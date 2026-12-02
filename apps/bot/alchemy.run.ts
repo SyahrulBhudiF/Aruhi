@@ -21,7 +21,7 @@ export default Alchemy.Stack(
           id: "expire-post-images",
           enabled: true,
           deleteObjectsTransition: {
-            condition: { type: "Age", maxAge: 60 * 60 * 24 * 30 },
+            condition: { type: "Age", maxAge: 60 * 60 * 24 },
           },
         },
       ],

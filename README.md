@@ -60,8 +60,8 @@ pnpm deploy
 ```
 The stack creates the `content-bot` Worker, the `content-images` R2 bucket with public `r2.dev` access, and the
 `content-bot-config` KV namespace that holds each user's tokens. It wires `R2_PUBLIC_URL` to the bucket
-automatically. Images stay in the bucket long enough for Instagram to fetch them; a lifecycle rule deletes them
-after 30 days.
+automatically. A successful post deletes its image from the bucket as soon as both platforms have fetched it;
+a lifecycle rule removes any leftovers from failed posts after 1 day.
 The deploy prints the Worker URL — `https://bot.ryuko.my.id` for this stack (the apex `ryuko.my.id` already has
 its own DNS records, so the bot uses a subdomain).
 
