@@ -121,6 +121,22 @@ The token lasts **60 days**. Personal apps cannot refresh it, so generate a new 
 
 The bot calls `graph.facebook.com`, resolves the account shared with the token via `/me/assigned_instagram_accounts`, and publishes there. Instagram allows 100 API posts per 24 hours.
 
+### 4. Token expiry and renewal
+
+The bot stores the token you connect and does not refresh it on its own. `/account test` checks both tokens against the live APIs at any time.
+
+**LinkedIn** — the developer-portal token lasts **60 days**, and personal apps cannot refresh it. When `/account test` reports a LinkedIn auth error, generate a new token at https://www.linkedin.com/developers/tools/oauth/token-generator (same app, scopes `openid profile w_member_social`) and run:
+```
+/account connect platform:LinkedIn token:<new token>
+```
+
+**Instagram** — a Unified Login system-user token uses the expiry chosen in the configuration; the default **Never** does not expire. If it stops working (for example after removing the app from the business portfolio, moving the Instagram account, or changing permissions), generate a new token under **API setup with Unified login → Generate access tokens** and run:
+```
+/account connect platform:Instagram token:<new token>
+```
+
+`/account connect` replaces the saved token for that platform, so there is no need to disconnect first. If a token may have leaked, run `/account disconnect platform:<platform>`, revoke the app's access on the platform, and connect a new token.
+
 ## Tested against the real services
 
 The Discord flow was tested locally with signed fake interactions and a fake Discord API. The first real post
