@@ -4,8 +4,8 @@ export type Platform = "linkedin" | "instagram"
 
 /** The tokens one Discord user has connected. Stored in KV under `discord:<user id>`. */
 export interface AccountConfig {
-  readonly linkedin?: string | undefined
-  readonly instagram?: string | undefined
+  readonly linkedin?: string | null | undefined
+  readonly instagram?: string | null | undefined
 }
 
 export const PLATFORMS: ReadonlyArray<{ readonly name: string; readonly value: Platform }> = [
@@ -31,7 +31,7 @@ export const saveAccount = (
 ): Effect.Effect<void> => Effect.promise(() => kv.put(key(userId), JSON.stringify(account)))
 
 export const connectedPlatforms = (account: AccountConfig): ReadonlyArray<Platform> =>
-  PLATFORMS.filter((p) => account[p.value] !== undefined).map((p) => p.value)
+  PLATFORMS.filter((p) => Boolean(account[p.value])).map((p) => p.value)
 
 /** Enough of a token to recognise it, without exposing the rest. */
 export const maskToken = (token: string): string =>

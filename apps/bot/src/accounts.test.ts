@@ -27,5 +27,7 @@ describe("accounts", () => {
     expect(connectedPlatforms({ linkedin: "x" })).toEqual(["linkedin"])
     expect(connectedPlatforms({ linkedin: "x", instagram: "y" })).toEqual(["linkedin", "instagram"])
     expect(connectedPlatforms({})).toEqual([])
+    expect(connectedPlatforms({ linkedin: null })).toEqual([])
+    expect(connectedPlatforms({ linkedin: "" })).toEqual([])
   })
 })
