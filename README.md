@@ -1,25 +1,17 @@
-# Content bot
+# Aruhi
 
-Post to LinkedIn and Instagram from Discord.
+A Discord bot for publishing a caption and image to a LinkedIn personal profile, an Instagram professional account, or both.
 
-1. Run `/post text:<caption> image:<file>` in Discord.
-2. The bot shows a preview with a ✅/⬜ button per connected platform, plus **Publish** and **Cancel**.
-3. Toggle the platforms you want, then **Publish**; it replies with one result line per selected platform.
+Connect your accounts with `/account connect`, then run `/post text:<caption> image:<file>`. Select the platforms in the private preview and click **Publish**. Discord shows a separate result for each platform. Only you can change your draft, and it expires after 24 hours.
 
-Each Discord user connects their own accounts with `/account connect`, so one bot can serve several people
-without sharing tokens. Drafts are private, expire after 24 hours, and only their owner can change them.
+## Architecture
 
-It runs as one Cloudflare Worker on the free plan, using Discord's HTTP interactions (no always-on bot process).
-Deployment is [Alchemy](https://v2.alchemy.run): `apps/bot/alchemy.run.ts` is the whole stack — the Worker, its
-bindings, the R2 bucket, and the Durable Objects that coordinate drafts and store encrypted account tokens.
+A [single Cloudflare Worker](apps/bot/src/worker.ts) verifies Discord's signed HTTP interactions and dispatches them with dfx and Effect. There's no persistent Discord gateway connection. The [Alchemy stack](apps/bot/alchemy.run.ts) defines the Worker and its bindings.
 
-```
-apps/bot          Worker: Discord handler, slash commands, buttons; alchemy.run.ts is the deployment
-packages/core     Post model, Publisher interface, publishAll (one failure never blocks the others)
-packages/linkedin LinkedIn REST API publisher (personal profile)
-packages/instagram Instagram API publisher
-packages/storage  R2 upload + PNG/WebP to JPEG conversion (Instagram needs a public JPEG URL)
-```
+- [DraftState](apps/bot/src/draft-state.ts) coordinates Publish and Cancel per Discord message. It stores the action state; the caption and image stay in the Discord preview.
+- [AccountStore](apps/bot/src/account-store.ts) stores encrypted credentials per Discord user in Durable Object SQLite, using Drizzle. Workers KV remains a read-only fallback for importing older accounts.
+- [`packages/core`](packages/core) defines the publishing contract. [`packages/linkedin`](packages/linkedin) and [`packages/instagram`](packages/instagram) implement it and report their results independently.
+- [`packages/storage`](packages/storage) prepares JPEGs. It uses a temporary public R2 URL only for Instagram, which fetches the image by URL.
 
 ## Develop
 
@@ -153,13 +145,6 @@ The bot stores the token you connect and does not refresh it on its own. `/accou
 ```
 
 `/account connect` replaces the saved token for that platform, so there is no need to disconnect first. If a token may have leaked, run `/account disconnect platform:<platform>`, revoke the app's access on the platform, and connect a new token.
-
-## Tested against the real services
-
-The Discord flow was tested locally with signed fake interactions and a fake Discord API. The first real post
-published to LinkedIn and Instagram through their official APIs, and the stack is deployed at
-`https://bot.ryuko.my.id`. The LinkedIn and Instagram calls are also covered by unit tests with fake responses.
-APIs change, so expect small fixes over time.
 
 ## License
 
