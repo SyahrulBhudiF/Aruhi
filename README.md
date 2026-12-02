@@ -87,10 +87,18 @@ in the KV namespace — never in the repository.
 `/post` then publishes only to the platforms that user connected.
 
 **LinkedIn (personal profile)**
-1. Create an app at https://www.linkedin.com/developers/apps (it needs a LinkedIn Page; create a free one at https://www.linkedin.com/company/setup/new if you have none).
-2. On **Products**, add **Share on LinkedIn** and **Sign In with LinkedIn using OpenID Connect**.
-3. Open **Docs and tools → OAuth token tools**, pick the app, select the scopes `openid profile w_member_social`, and copy the token.
-4. Run `/account connect platform:LinkedIn token:<token>`.
+1. Create the app at https://www.linkedin.com/developers/apps → **Create app**.
+   - **LinkedIn Page**: every app must be owned by a Page you administer (create one free at https://www.linkedin.com/company/setup/new). The Page only owns the app — posts still go to your personal profile, not the Page.
+   - Fill **Privacy policy URL** (any `https://` URL) and **App logo**, then **Create app**.
+2. On the **Products** tab, request both products and wait until they show **Added**:
+   - **Share on LinkedIn** → grants `w_member_social` (posting)
+   - **Sign In with LinkedIn using OpenID Connect** → grants `openid profile` (resolving your member ID)
+3. Open the token generator: https://www.linkedin.com/developers/tools/oauth/token-generator
+   - Select the app and the **Member authorization code (3-legged)** flow
+   - Select the scopes `openid`, `profile`, `w_member_social`
+   - **Request access token** → **Allow** → copy the token (`AQX...`)
+   - The tool adds `https://www.linkedin.com/developers/tools/oauth/redirect` to the app's redirect URLs automatically
+4. In Discord, run `/account connect platform:LinkedIn token:<token>` and check it with `/account show`.
 
 The token lasts **60 days**. Personal apps cannot refresh it, so generate a new one and reconnect.
 `LINKEDIN_API_VERSION` defaults to `202611` (`YYYYMM`) and must be a version LinkedIn still supports; update it about once a year.
