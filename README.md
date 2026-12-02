@@ -9,7 +9,7 @@ Connect your accounts with `/account connect`, then run `/post text:<caption> im
 A [single Cloudflare Worker](apps/bot/src/worker.ts) verifies Discord's signed HTTP interactions and dispatches them with dfx and Effect. There's no persistent Discord gateway connection. The [Alchemy stack](apps/bot/alchemy.run.ts) defines the Worker and its bindings.
 
 - [DraftState](apps/bot/src/draft-state.ts) coordinates Publish and Cancel per Discord message. It stores the action state; the caption and image stay in the Discord preview.
-- [AccountStore](apps/bot/src/account-store.ts) stores encrypted credentials per Discord user in Durable Object SQLite, using Drizzle. Workers KV remains a read-only fallback for importing older accounts.
+- [AccountStore](apps/bot/src/account-store.ts) stores encrypted credentials per Discord user in the Durable Object's transactional storage. A revision check stops concurrent updates from overwriting each other. Workers KV remains a read-only fallback for importing older accounts.
 - [`packages/core`](packages/core) defines the publishing contract. [`packages/linkedin`](packages/linkedin) and [`packages/instagram`](packages/instagram) implement it and report their results independently.
 - [`packages/storage`](packages/storage) prepares JPEGs. It uses a temporary public R2 URL only for Instagram, which fetches the image by URL.
 
@@ -58,7 +58,7 @@ pnpm plan     # preview the changes
 pnpm deploy
 ```
 
-The stack creates the `content-bot` Worker, the `content-images` R2 bucket with public `r2.dev` access, and two SQLite-backed Durable Object namespaces. `DraftState` coordinates actions per message. `AccountStore` stores encrypted tokens per Discord user using Drizzle and the Durable Object's SQLite database; it does not use D1. Only posts selected for Instagram put a temporary JPEG in R2. The Worker removes it after publishing, including on failure; a one-day bucket lifecycle rule removes leftovers. The `content-bot-config` KV binding is read-only migration input for older accounts. Existing KV copies aren't automatically deleted. Verify migration with `/account test` and rotate the old provider tokens before separately retiring the legacy KV data.
+The stack creates the `content-bot` Worker, the `content-images` R2 bucket with public `r2.dev` access, and two SQLite-backed Durable Object namespaces. `DraftState` coordinates actions per message. `AccountStore` stores encrypted tokens per Discord user in the Durable Object's transactional storage; it does not use D1. Only posts selected for Instagram put a temporary JPEG in R2. The Worker removes it after publishing, including on failure; a one-day bucket lifecycle rule removes leftovers. The `content-bot-config` KV binding is read-only migration input for older accounts. Existing KV copies aren't automatically deleted. Verify migration with `/account test` and rotate the old provider tokens before separately retiring the legacy KV data.
 The deploy prints the Worker URL — `https://bot.ryuko.my.id` for this stack (the apex `ryuko.my.id` already has
 its own DNS records, so the bot uses a subdomain).
 

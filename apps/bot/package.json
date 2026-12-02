@@ -7,7 +7,6 @@
     "deploy": "alchemy deploy --stage prod",
     "destroy": "alchemy destroy --stage prod",
     "plan": "alchemy plan --stage prod",
-    "db:generate": "drizzle-kit generate --dialect sqlite --driver durable-sqlite --schema ./src/account-db-schema.ts --out ./src/account-migrations",
     "typecheck": "tsc",
     "test": "vitest run --passWithNoTests",
     "register": "node --env-file-if-exists=.env --experimental-strip-types scripts/register.ts"
@@ -18,16 +17,13 @@
     "@cm/linkedin": "workspace:*",
     "@cm/storage": "workspace:*",
     "dfx": "catalog:",
-    "drizzle-orm": "0.45.2",
     "effect": "catalog:"
   },
   "devDependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.87",
     "@cloudflare/workers-types": "^5.20261129.1",
     "@effect/platform-node": "4.1.7",
-    "@types/node": "22.20.7",
     "alchemy": "2.0.0-beta.87",
-    "drizzle-kit": "0.31.11",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

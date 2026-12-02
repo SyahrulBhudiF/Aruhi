@@ -1,10 +1,5 @@
 import { DurableObject } from "cloudflare:workers"
-import { eq } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/durable-sqlite"
-import { migrate } from "drizzle-orm/durable-sqlite/migrator"
 import { Schema } from "effect"
-import { accountRecord } from "./account-db-schema.ts"
-import migrations from "./account-migrations/migrations.js"
 import {
   AccountConfigSchema,
   AccountTokenSchema,
@@ -19,11 +14,17 @@ interface AccountStoreEnv {
   readonly ACCOUNT_ENCRYPTION_KEY: string
 }
 
-const ACCOUNT_ID = 1
-type AccountRecord = typeof accountRecord.$inferSelect
-type EncryptedAccount = Pick<AccountRecord, "iv" | "ciphertext">
+const STORAGE_KEY = "account"
+const EncryptedAccountSchema = Schema.Struct({
+  version: Schema.Literal(1),
+  revision: Schema.Number,
+  iv: Schema.Uint8Array,
+  ciphertext: Schema.Uint8Array,
+})
+type EncryptedAccount = typeof EncryptedAccountSchema.Type
 const AccountJsonSchema = Schema.fromJsonString(AccountConfigSchema)
 const decodeKey = Schema.decodeUnknownSync(Schema.Uint8ArrayFromBase64)
+const decodeEncryptedAccount = Schema.decodeUnknownSync(EncryptedAccountSchema)
 const decodeAccountJson = Schema.decodeUnknownSync(AccountJsonSchema)
 const encodeAccountJson = Schema.encodeSync(AccountJsonSchema)
 const encodeAccount = Schema.encodeSync(AccountConfigSchema)
@@ -33,23 +34,18 @@ const utf8 = new TextEncoder()
 const decodeUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false })
 
 export class AccountStore extends DurableObject<AccountStoreEnv> {
-  readonly #db = drizzle(this.ctx.storage)
-
-  constructor(ctx: DurableObjectState, env: AccountStoreEnv) {
-    super(ctx, env)
-    void ctx.blockConcurrencyWhile(() => migrate(this.#db, migrations))
-  }
-
   async readAccount(): Promise<typeof AccountConfigSchema.Encoded> {
     try {
       const key = await this.#importKey()
       const { stored, legacy } = await this.#readSource()
       if (stored) return encodeAccount(await this.#decrypt(key, stored))
-      // A legacy KV miss is not authoritative. Only a mutation or successful import writes a row.
+      // A legacy KV miss is not authoritative. Only a successful import writes a record.
       if (legacy === null) return {}
       const account = decodeAccountJson(legacy)
-      if (this.#insert(await this.#encrypt(key, account))) return encodeAccount(account)
-      return encodeAccount(await this.#decrypt(key, this.#select()!))
+      if (await this.#compareAndSwap(undefined, await this.#encrypt(key, account, 1))) {
+        return encodeAccount(account)
+      }
+      return encodeAccount(await this.#decrypt(key, (await this.#readStored())!))
     } catch {
       // Do not expose input values carried by schema or binding errors over RPC.
       throw new Error("Account storage is unavailable.")
@@ -74,44 +70,53 @@ export class AccountStore extends DurableObject<AccountStoreEnv> {
         const encrypted = await this.#encrypt(
           key,
           next === null ? other : { ...other, [field]: next },
+          (current?.revision ?? 0) + 1,
         )
         // Web Crypto can yield to another RPC. Only replace the revision we decrypted.
-        const committed = current
-          ? this.#db
-              .update(accountRecord)
-              .set({ ...encrypted, revision: current.revision + 1 })
-              .where(eq(accountRecord.revision, current.revision))
-              .returning({ id: accountRecord.id })
-              .get()
-          : this.#insert(encrypted)
-        if (committed) return hasAccountToken(previous)
-        current = this.#select()
+        if (await this.#compareAndSwap(current, encrypted)) return hasAccountToken(previous)
+        current = await this.#readStored()
       }
     } catch {
       throw new Error("Account storage is unavailable.")
     }
   }
 
-  #select() {
-    return this.#db.select().from(accountRecord).where(eq(accountRecord.id, ACCOUNT_ID)).get()
+  async #readStored(): Promise<EncryptedAccount | undefined> {
+    const stored = await this.ctx.storage.get<unknown>(STORAGE_KEY)
+    if (stored === undefined) return undefined
+    const record = decodeEncryptedAccount(stored)
+    if (record.iv.byteLength !== 12) throw new Error("Invalid account record.")
+    return record
   }
 
-  #insert(encrypted: EncryptedAccount) {
-    return this.#db
-      .insert(accountRecord)
-      .values({ id: ACCOUNT_ID, revision: 1, ...encrypted })
-      .onConflictDoNothing()
-      .returning({ id: accountRecord.id })
-      .get()
-  }
-
-  async #readSource() {
-    const stored = this.#select()
+  async #readSource(): Promise<{
+    readonly stored: EncryptedAccount | undefined
+    readonly legacy: string | null
+  }> {
+    const stored = await this.#readStored()
     if (stored) return { stored, legacy: null }
     const name = this.ctx.id.name
     if (!name) throw new Error("Account storage requires a named object.")
     const legacy = await this.env.CONFIG.get(`discord:${name}`)
-    return { stored: this.#select(), legacy }
+    // Another request may have imported the account while KV was in flight.
+    return { stored: await this.#readStored(), legacy }
+  }
+
+  async #compareAndSwap(
+    expected: EncryptedAccount | undefined,
+    next: EncryptedAccount,
+  ): Promise<boolean> {
+    return this.ctx.storage.transaction(async (txn) => {
+      const stored = await txn.get<unknown>(STORAGE_KEY)
+      if (expected === undefined) {
+        if (stored !== undefined) return false
+      } else {
+        if (stored === undefined) return false
+        if (decodeEncryptedAccount(stored).revision !== expected.revision) return false
+      }
+      txn.put(STORAGE_KEY, next)
+      return true
+    })
   }
 
   async #importKey(): Promise<CryptoKey> {
@@ -133,13 +138,17 @@ export class AccountStore extends DurableObject<AccountStoreEnv> {
     return decodeAccountJson(decodeUtf8.decode(json))
   }
 
-  async #encrypt(key: CryptoKey, account: AccountConfig): Promise<EncryptedAccount> {
+  async #encrypt(
+    key: CryptoKey,
+    account: AccountConfig,
+    revision: number,
+  ): Promise<EncryptedAccount> {
     const iv = crypto.getRandomValues(new Uint8Array(12))
     const ciphertext = await crypto.subtle.encrypt(
       { name: "AES-GCM", iv, additionalData: this.#additionalData() },
       key,
       utf8.encode(encodeAccountJson(account)),
     )
-    return { iv: iv.buffer, ciphertext }
+    return { version: 1, revision, iv, ciphertext: new Uint8Array(ciphertext) }
   }
 }

@@ -1,4 +1,3 @@
-import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 import { Effect, Redacted } from "effect"
 import { describe, expect, it, vi } from "vitest"
 import type { Platform } from "./account-schema.ts"
@@ -16,11 +15,13 @@ vi.mock("cloudflare:workers", () => ({
 
 const fixtureKey = btoa("A".repeat(32))
 const differentFixtureKey = btoa("B".repeat(32))
-type Envelope = { iv: Uint8Array; ciphertext: Uint8Array }
+const STORAGE_KEY = "account"
+type Envelope = { version: 1; revision: number; iv: Uint8Array; ciphertext: Uint8Array }
 
 const memoryAccounts = (legacy: Record<string, string> = {}) => {
-  const databases = new Map<string, DatabaseSync>()
+  const stores = new Map<string, Map<string, unknown>>()
   const instances = new Map<string, AccountStore>()
+  const queues = new Map<string, Promise<unknown>>()
   const getLegacy = vi.fn(async (key: string) => legacy[key] ?? null)
   const env = {
     CONFIG: { get: getLegacy } as unknown as KVNamespace,
@@ -31,43 +32,36 @@ const memoryAccounts = (legacy: Record<string, string> = {}) => {
     getByName(name: string) {
       const cached = instances.get(name)
       if (cached) return cached
-      const db = databases.get(name) ?? new DatabaseSync(":memory:")
-      databases.set(name, db)
+      if (!stores.has(name)) stores.set(name, new Map())
       const state = {
         id: { name, toString: () => `durable:${name}` },
         storage: {
-          sql: {
-            exec(sql: string, ...params: SqlStorageValue[]) {
-              const stmt = db.prepare(sql)
-              stmt.setReturnArrays(true)
-              const rows = stmt.all(
-                ...params.map((value): SQLInputValue =>
-                  value instanceof ArrayBuffer ? new Uint8Array(value) : value,
-                ),
-              ) as unknown as Array<Array<SqlStorageValue | Uint8Array>>
-              return {
-                raw: () => ({
-                  toArray: () =>
-                    rows.map((row) =>
-                      row.map((v) => (v instanceof Uint8Array ? v.slice().buffer : v)),
-                    ),
-                }),
-              }
-            },
-          },
-          transactionSync<T>(operation: () => T): T {
-            db.exec("BEGIN")
-            try {
-              const result = operation()
-              db.exec("COMMIT")
+          get: async (key: string) => structuredClone(stores.get(name)?.get(key)),
+          transaction: <T>(
+            operation: (txn: {
+              get: (key: string) => Promise<unknown>
+              put: (key: string, value: unknown) => void
+            }) => Promise<T>,
+          ): Promise<T> => {
+            const previous = queues.get(name) ?? Promise.resolve()
+            const next = previous.then(async () => {
+              const draft = new Map(stores.get(name))
+              const result = await operation({
+                get: async (key) => structuredClone(draft.get(key)),
+                put: (key, value) => {
+                  draft.set(key, structuredClone(value))
+                },
+              })
+              stores.set(name, draft)
               return result
-            } catch (error) {
-              db.exec("ROLLBACK")
-              throw error
-            }
+            })
+            queues.set(
+              name,
+              next.catch(() => undefined),
+            )
+            return next
           },
         },
-        blockConcurrencyWhile: (operation: () => Promise<void>) => operation(),
       } as unknown as DurableObjectState
       const store = new AccountStore(state, env)
       instances.set(name, store)
@@ -78,14 +72,10 @@ const memoryAccounts = (legacy: Record<string, string> = {}) => {
   return {
     persisted: {
       get: (id: string) =>
-        databases.get(id)?.prepare("SELECT iv, ciphertext FROM account").get() as
-          | Envelope
-          | undefined,
-      set: (id: string, value: Envelope) =>
-        databases
-          .get(id)!
-          .prepare("UPDATE account SET iv = ?, ciphertext = ?")
-          .run(value.iv, value.ciphertext),
+        structuredClone(stores.get(id)?.get(STORAGE_KEY)) as Envelope | undefined,
+      set: (id: string, value: Envelope) => {
+        stores.get(id)!.set(STORAGE_KEY, structuredClone(value))
+      },
     },
     getLegacy,
     env,
@@ -106,6 +96,8 @@ describe("accounts", () => {
     const first = persisted.get("111")!
     await update("111", "linkedin", "example-li-credential")
     const second = persisted.get("111")!
+    expect(Object.keys(second).toSorted()).toEqual(["ciphertext", "iv", "revision", "version"])
+    expect(second.revision).toBe(2)
     expect(second.iv).toHaveLength(12)
     expect(second.iv).not.toEqual(first.iv)
     expect(second.ciphertext).not.toEqual(first.ciphertext)
