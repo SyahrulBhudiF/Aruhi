@@ -2,7 +2,7 @@ import { Effect, Redacted } from "effect"
 import type { Publisher } from "@cm/core"
 import { Instagram } from "@cm/instagram"
 import { LinkedIn } from "@cm/linkedin"
-import type { AccountConfig } from "./accounts.ts"
+import type { AccountConfig, Platform } from "./accounts.ts"
 
 export interface ApiVersions {
   readonly linkedin: string
@@ -12,7 +12,7 @@ export interface ApiVersions {
 /** One publisher per platform the Discord user has connected. */
 export const makePublishers = (account: AccountConfig, versions: ApiVersions) =>
   Effect.gen(function* () {
-    const publishers: Array<Publisher> = []
+    const publishers: Array<Publisher & { readonly platform: Platform }> = []
 
     if (account.linkedin) {
       const linkedin = yield* LinkedIn.pipe(

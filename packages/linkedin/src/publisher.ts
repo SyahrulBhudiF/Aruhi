@@ -24,15 +24,9 @@ const InitializeUpload = Schema.Struct({
   }),
 })
 
-export interface LinkedInAccount {
-  readonly sub: string
-  readonly name: string
-}
-
-export class LinkedIn extends Context.Service<
-  LinkedIn,
-  PublisherService<LinkedInAccount>
->()("cm/linkedin/LinkedIn") {
+export class LinkedIn extends Context.Service<LinkedIn, PublisherService>()(
+  "cm/linkedin/LinkedIn",
+) {
   static readonly layer = (config: LinkedInConfig) =>
     Layer.effect(
       LinkedIn,
@@ -63,13 +57,13 @@ export class LinkedIn extends Context.Service<
             Req.get(`${API}/v2/userinfo`).pipe(Req.bearerToken(token)),
             UserInfo,
           )
-          return { sub: me.sub, name: me.name ?? "" }
+          return { id: me.sub, name: me.name ?? "" }
         })
 
         const publish = Effect.fn("LinkedIn.publish")(function* (post: Post) {
           // 1. Who am I? (needs the `openid profile` scopes)
           const me = yield* whoAmI()
-          const owner = `urn:li:person:${me.sub}`
+          const owner = `urn:li:person:${me.id}`
 
           // 2. Reserve an upload slot, then PUT the bytes to it.
           const init = yield* http.json(

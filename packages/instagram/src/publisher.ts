@@ -27,15 +27,9 @@ const ContainerStatus = Schema.Struct({ status_code: Schema.String })
 const PublishedMedia = Schema.Struct({ id: Schema.String })
 const MediaPermalink = Schema.Struct({ permalink: Schema.optional(Schema.String) })
 
-export interface InstagramAccount {
-  readonly id: string
-  readonly username: string
-}
-
-export class Instagram extends Context.Service<
-  Instagram,
-  PublisherService<InstagramAccount>
->()("cm/instagram/Instagram") {
+export class Instagram extends Context.Service<Instagram, PublisherService>()(
+  "cm/instagram/Instagram",
+) {
   static readonly layer = (config: InstagramConfig) =>
     Layer.effect(
       Instagram,
@@ -61,7 +55,7 @@ export class Instagram extends Context.Service<
               message:
                 "No Instagram account is shared with this token. Add the account to the app's business portfolio and generate a new token.",
             })
-          return { id: String(first.id), username: String(first.username ?? "") }
+          return { id: String(first.id), name: String(first.username ?? "") }
         })
 
         const publish = Effect.fn("Instagram.publish")(function* (post: Post) {

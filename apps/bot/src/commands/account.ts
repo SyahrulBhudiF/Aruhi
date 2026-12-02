@@ -145,7 +145,7 @@ export const account = Ix.global(
           const result = yield* linkedin.whoAmI().pipe(Effect.result)
           lines.push(
             Result.match(result, {
-              onSuccess: (me) => `✅ **LinkedIn** — ${me.name || me.sub}`,
+              onSuccess: (me) => `✅ **LinkedIn** — ${me.name || me.id}`,
               onFailure: (e) => `❌ **LinkedIn** — ${e.message}`,
             }),
           )
@@ -165,7 +165,7 @@ export const account = Ix.global(
           const result = yield* instagram.whoAmI().pipe(Effect.result)
           lines.push(
             Result.match(result, {
-              onSuccess: (me) => `✅ **Instagram** — @${me.username}`,
+              onSuccess: (me) => `✅ **Instagram** — @${me.name}`,
               onFailure: (e) => `❌ **Instagram** — ${e.message}`,
             }),
           )
