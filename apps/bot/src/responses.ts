@@ -1,9 +1,9 @@
-import type { Discord } from "dfx"
+import { Discord } from "dfx"
 
 // InteractionCallbackType / MessageFlags values
 export const CHANNEL_MESSAGE = 4
 export const UPDATE_MESSAGE = 7
-const EPHEMERAL = 64
+const EPHEMERAL = Discord.MessageFlags.Ephemeral
 
 /** A reply only the person who ran the command can see. */
 export const say = (content: string) =>

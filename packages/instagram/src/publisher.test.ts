@@ -3,7 +3,7 @@ import * as UrlParams from "effect/http/UrlParams"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import { expect, it } from "vitest"
-import { makeInstagram } from "./publisher.ts"
+import { Instagram } from "./publisher.ts"
 
 const param = (p: UrlParams.UrlParams, k: string) => Option.getOrNull(UrlParams.getFirst(p, k))
 
@@ -26,13 +26,19 @@ const run = (statusCodes: string[]) => {
     if (u.pathname.endsWith("/media_publish")) return reply({ id: "m1" })
     return reply({ permalink: "https://instagram.com/p/abc" })
   })
-  const program = makeInstagram({
-    accessToken: Redacted.make("t"),
-    apiVersion: "v27.0",
-    pollInterval: Effect.void,
+  const program = Effect.gen(function* () {
+    const instagram = yield* Instagram
+    return yield* instagram.publish({
+      text: "hi & bye #tag",
+      image: { bytes: new Uint8Array(), url: "https://img/x.jpg" },
+    })
   }).pipe(
-    Effect.flatMap((p) =>
-      p.publish({ text: "hi & bye #tag", image: { bytes: new Uint8Array(), url: "https://img/x.jpg" } }),
+    Effect.provide(
+      Instagram.layer({
+        accessToken: Redacted.make("t"),
+        apiVersion: "v27.0",
+        pollInterval: Effect.void,
+      }),
     ),
     Effect.provideService(HttpClient.HttpClient, fake),
   )

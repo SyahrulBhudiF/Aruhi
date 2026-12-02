@@ -1,7 +1,7 @@
 import { Effect, Redacted } from "effect"
 import type { Publisher } from "@cm/core"
-import { makeInstagram } from "@cm/instagram"
-import { makeLinkedIn } from "@cm/linkedin"
+import { Instagram } from "@cm/instagram"
+import { LinkedIn } from "@cm/linkedin"
 import type { AccountConfig } from "./accounts.ts"
 
 export interface ApiVersions {
@@ -13,19 +13,30 @@ export interface ApiVersions {
 export const makePublishers = (account: AccountConfig, versions: ApiVersions) =>
   Effect.gen(function* () {
     const publishers: Array<Publisher> = []
-    if (account.linkedin)
-      publishers.push(
-        yield* makeLinkedIn({
-          accessToken: Redacted.make(account.linkedin),
-          apiVersion: versions.linkedin,
-        }),
+
+    if (account.linkedin) {
+      const linkedin = yield* LinkedIn.pipe(
+        Effect.provide(
+          LinkedIn.layer({
+            accessToken: Redacted.make(account.linkedin),
+            apiVersion: versions.linkedin,
+          }),
+        ),
       )
-    if (account.instagram)
-      publishers.push(
-        yield* makeInstagram({
-          accessToken: Redacted.make(account.instagram),
-          apiVersion: versions.instagram,
-        }),
+      publishers.push({ platform: "linkedin", publish: linkedin.publish })
+    }
+
+    if (account.instagram) {
+      const instagram = yield* Instagram.pipe(
+        Effect.provide(
+          Instagram.layer({
+            accessToken: Redacted.make(account.instagram),
+            apiVersion: versions.instagram,
+          }),
+        ),
       )
+      publishers.push({ platform: "instagram", publish: instagram.publish })
+    }
+
     return publishers
   })

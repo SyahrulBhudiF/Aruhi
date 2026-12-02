@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
 import { Discord, Ix } from "dfx"
 import { connectedPlatforms, loadAccount } from "../accounts.ts"
 import { draftComponents, draftFooter } from "../draft.ts"
@@ -44,15 +44,18 @@ export const post = Ix.global(
       const interaction = yield* Ix.Interaction
       const id = userId(interaction)
       if (!id) return say("Could not read your Discord user ID.")
-      const account = yield* loadAccount(env.CONFIG, id)
-      const platforms = connectedPlatforms(account)
+      const loaded = yield* loadAccount(env.CONFIG, id).pipe(Effect.result)
+      if (Result.isFailure(loaded)) return say(loaded.failure.message)
+      const platforms = connectedPlatforms(loaded.success)
       if (platforms.length === 0)
         return say("Connect an account first: `/account connect platform:LinkedIn token:…`.")
 
       const text = i.optionValue("text")
       const attachmentId = i.optionValue("image")
-      const image = (interaction.data as { resolved?: Discord.InteractionDataResolved }).resolved
-        ?.attachments?.[attachmentId]
+      const data = i.data
+      const resolved = "resolved" in data ? data.resolved : undefined
+      const image =
+        resolved && "attachments" in resolved ? resolved.attachments?.[attachmentId] : undefined
       if (!image) return say("Attach an image.")
       const { content_type, size, url } = image
       if (!content_type || !IMAGE_TYPES.includes(content_type))

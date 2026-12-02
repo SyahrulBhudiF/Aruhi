@@ -3,7 +3,7 @@ import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import { expect, it } from "vitest"
 import { escapeLittleText } from "./escape.ts"
-import { makeLinkedIn } from "./publisher.ts"
+import { LinkedIn } from "./publisher.ts"
 
 it("escapes every little-text control character", () => {
   expect(escapeLittleText("a|b{c}d@e[f]g(h)i<j>k#l\\m*n_o~p")).toBe(
@@ -36,13 +36,17 @@ it("uploads the image then creates the post", async () => {
     return reply(201, {}, { "x-restli-id": "urn:li:share:99" })
   })
 
-  const publisher = await Effect.runPromise(
-    makeLinkedIn({ accessToken: Redacted.make("t"), apiVersion: "202611" }).pipe(
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const linkedin = yield* LinkedIn
+      return yield* linkedin.publish({
+        text: "hello_world",
+        image: { bytes: new Uint8Array([1]), url: "u" },
+      })
+    }).pipe(
+      Effect.provide(LinkedIn.layer({ accessToken: Redacted.make("t"), apiVersion: "202611" })),
       Effect.provideService(HttpClient.HttpClient, fake),
     ),
-  )
-  const result = await Effect.runPromise(
-    publisher.publish({ text: "hello_world", image: { bytes: new Uint8Array([1]), url: "u" } }),
   )
   expect(result.url).toBe("https://www.linkedin.com/feed/update/urn:li:share:99")
   expect(calls.map((c) => c.method + " " + new URL(c.url).pathname)).toEqual([

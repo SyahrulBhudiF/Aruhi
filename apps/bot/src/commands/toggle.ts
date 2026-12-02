@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
 import { type Discord, Ix } from "dfx"
 import { connectedPlatforms, loadAccount, type Platform } from "../accounts.ts"
 import { draftComponents, draftFooter, selectionOf } from "../draft.ts"
@@ -26,8 +26,9 @@ export const toggle = Ix.messageComponent(
     if (!embed?.description || !embed.image?.url)
       return say("This draft is incomplete. Run /post again.")
 
-    const account = yield* loadAccount(env.CONFIG, owner)
-    const platforms = connectedPlatforms(account)
+    const loaded = yield* loadAccount(env.CONFIG, owner).pipe(Effect.result)
+    if (Result.isFailure(loaded)) return say(loaded.failure.message)
+    const platforms = connectedPlatforms(loaded.success)
     const selected = new Set(selectionOf(interaction.data.custom_id))
     if (selected.has(platform)) selected.delete(platform)
     else selected.add(platform)

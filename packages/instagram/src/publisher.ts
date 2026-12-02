@@ -1,8 +1,7 @@
-import { Effect, Redacted } from "effect"
-import * as HttpClient from "effect/http/HttpClient"
+import { Context, Effect, Layer, Redacted, Schema } from "effect"
 import * as Req from "effect/http/HttpClientRequest"
-import { PublishError, type Post, type Published, type Publisher } from "@cm/core"
-import { json } from "@cm/core/http"
+import { PublishError, type Post, type Published } from "@cm/core"
+import { PlatformClient } from "@cm/core/http"
 
 export interface InstagramConfig {
   readonly accessToken: Redacted.Redacted
@@ -14,86 +13,120 @@ export interface InstagramConfig {
 const HOST = "https://graph.facebook.com"
 const MAX_POLLS = 10
 
-const fail = (reason: PublishError["reason"], message: string) =>
-  new PublishError({ platform: "instagram", reason, message })
+const Accounts = Schema.Struct({
+  data: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      username: Schema.optional(Schema.String),
+    }),
+  ),
+})
 
-/** Resolves the professional account behind a token — also proves the token still works. */
-export const whoAmI = (accessToken: Redacted.Redacted, apiVersion: string) =>
-  Effect.gen(function* () {
-    // Unified Login tokens are business integration system-user tokens: `/me` is the
-    // system user, so the Instagram account is the one shared with the app.
-    const accounts = yield* json(
-      "instagram",
-      Req.get(`${HOST}/${apiVersion}/me/assigned_instagram_accounts`).pipe(
-        Req.setUrlParams({ fields: "id,username", access_token: Redacted.value(accessToken) }),
-      ),
-    )
-    const first = Array.isArray(accounts.data) ? accounts.data[0] : undefined
-    if (!first)
-      return yield* fail(
-        "auth",
-        "No Instagram account is shared with this token. Add the account to the app's business portfolio and generate a new token.",
-      )
-    return { id: String(first.id), username: String(first.username ?? "") }
-  })
+const Container = Schema.Struct({ id: Schema.String })
+const ContainerStatus = Schema.Struct({ status_code: Schema.String })
+const PublishedMedia = Schema.Struct({ id: Schema.String })
+const MediaPermalink = Schema.Struct({ permalink: Schema.optional(Schema.String) })
 
-export const makeInstagram = (
-  config: InstagramConfig,
-): Effect.Effect<Publisher, never, HttpClient.HttpClient> =>
-  Effect.gen(function* () {
-    const client = yield* HttpClient.HttpClient
-    const token = Redacted.value(config.accessToken)
-    const wait = config.pollInterval ?? Effect.sleep("2 seconds")
-    const base = `${HOST}/${config.apiVersion}`
+export interface InstagramAccount {
+  readonly id: string
+  readonly username: string
+}
 
-    const publish = (post: Post): Effect.Effect<Published, PublishError> =>
+export interface InstagramService {
+  readonly whoAmI: () => Effect.Effect<InstagramAccount, PublishError>
+  readonly publish: (post: Post) => Effect.Effect<Published, PublishError>
+}
+
+export class Instagram extends Context.Service<Instagram, InstagramService>()(
+  "cm/instagram/Instagram",
+) {
+  static readonly layer = (config: InstagramConfig) =>
+    Layer.effect(
+      Instagram,
       Effect.gen(function* () {
-        const me = yield* whoAmI(config.accessToken, config.apiVersion)
-        const igUser = me.id
+        const http = yield* PlatformClient.pipe(Effect.provide(PlatformClient.layer("instagram")))
+        const token = Redacted.value(config.accessToken)
+        const wait = config.pollInterval ?? Effect.sleep("2 seconds")
+        const base = `${HOST}/${config.apiVersion}`
 
-        // 1. Container: Instagram downloads the JPEG from our public URL.
-        const container = yield* json(
-          "instagram",
-          Req.post(`${base}/${igUser}/media`).pipe(
-            Req.setUrlParams({
-              image_url: post.image.url,
-              caption: post.text,
-              access_token: token,
-            }),
-          ),
-        )
-        const containerId = String(container.id)
-
-        // 2. Wait until the container is processed.
-        for (let i = 0; ; i++) {
-          const status = yield* json(
-            "instagram",
-            Req.get(`${base}/${containerId}`).pipe(
-              Req.setUrlParams({ fields: "status_code", access_token: token }),
+        /** Resolves the account shared with the token — also proves the token still works. */
+        const whoAmI = Effect.fn("Instagram.whoAmI")(function* () {
+          const accounts = yield* http.json(
+            Req.get(`${base}/me/assigned_instagram_accounts`).pipe(
+              Req.setUrlParams({ fields: "id,username", access_token: token }),
             ),
+            Accounts,
           )
-          if (status.status_code === "FINISHED") break
-          if (status.status_code === "ERROR" || status.status_code === "EXPIRED")
-            return yield* fail("rejected", `Image processing ${status.status_code}`)
-          if (i >= MAX_POLLS) return yield* fail("network", "Image processing timed out")
-          yield* wait
-        }
+          const first = accounts.data[0]
+          if (!first)
+            return yield* new PublishError({
+              platform: "instagram",
+              reason: "auth",
+              message:
+                "No Instagram account is shared with this token. Add the account to the app's business portfolio and generate a new token.",
+            })
+          return { id: String(first.id), username: String(first.username ?? "") }
+        })
 
-        // 3. Publish.
-        const published = yield* json(
-          "instagram",
-          Req.post(`${base}/${igUser}/media_publish`).pipe(
-            Req.setUrlParams({ creation_id: containerId, access_token: token }),
-          ),
-        )
-        const permalink = yield* json(
-          "instagram",
-          Req.get(`${base}/${published.id}`).pipe(
-            Req.setUrlParams({ fields: "permalink", access_token: token }),
-          ),
-        ).pipe(Effect.orElseSucceed(() => ({ permalink: undefined })))
-        return { platform: "instagram", url: permalink.permalink as string | undefined } satisfies Published
-      }).pipe(Effect.provideService(HttpClient.HttpClient, client))
+        const publish = Effect.fn("Instagram.publish")(function* (post: Post) {
+          const me = yield* whoAmI()
+          const igUser = me.id
 
-    return { platform: "instagram", publish } satisfies Publisher
-  })
+          // 1. Container: Instagram downloads the JPEG from our public URL.
+          const container = yield* http.json(
+            Req.post(`${base}/${igUser}/media`).pipe(
+              Req.setUrlParams({
+                image_url: post.image.url,
+                caption: post.text,
+                access_token: token,
+              }),
+            ),
+            Container,
+          )
+
+          // 2. Wait until the container is processed.
+          for (let i = 0; ; i++) {
+            const status = yield* http.json(
+              Req.get(`${base}/${container.id}`).pipe(
+                Req.setUrlParams({ fields: "status_code", access_token: token }),
+              ),
+              ContainerStatus,
+            )
+            if (status.status_code === "FINISHED") break
+            if (status.status_code === "ERROR" || status.status_code === "EXPIRED")
+              return yield* new PublishError({
+                platform: "instagram",
+                reason: "rejected",
+                message: `Image processing ${status.status_code}`,
+              })
+            if (i >= MAX_POLLS)
+              return yield* new PublishError({
+                platform: "instagram",
+                reason: "network",
+                message: "Image processing timed out",
+              })
+            yield* wait
+          }
+
+          // 3. Publish.
+          const published = yield* http.json(
+            Req.post(`${base}/${igUser}/media_publish`).pipe(
+              Req.setUrlParams({ creation_id: container.id, access_token: token }),
+            ),
+            PublishedMedia,
+          )
+          const permalink = yield* http
+            .json(
+              Req.get(`${base}/${published.id}`).pipe(
+                Req.setUrlParams({ fields: "permalink", access_token: token }),
+              ),
+              MediaPermalink,
+            )
+            .pipe(Effect.orElseSucceed(() => ({ permalink: undefined })))
+          return { platform: "instagram", url: permalink.permalink } satisfies Published
+        })
+
+        return Instagram.of({ whoAmI, publish })
+      }),
+    )
+}

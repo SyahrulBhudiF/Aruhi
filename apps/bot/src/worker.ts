@@ -23,12 +23,13 @@ const respond = async (request: Request, env: WorkerEnv, ctx: ExecutionContext) 
     return yield* handle({ headers, body }).pipe(Effect.provide(background))
   }).pipe(
     Effect.map((r) => Response.json(r)),
+    Effect.catchTag("BadWebhookSignature", () =>
+      Effect.succeed(new Response("Bad signature", { status: 401 })),
+    ),
     Effect.catch((e) =>
-      Effect.sync(() => {
-        if (e._tag === "BadWebhookSignature") return new Response("Bad signature", { status: 401 })
-        console.error(e)
-        return new Response("Bad request", { status: 400 })
-      }),
+      Effect.logError("Interaction failed", e).pipe(
+        Effect.as(new Response("Bad request", { status: 400 })),
+      ),
     ),
     Effect.provide(requestLayer(env)),
     Effect.runPromise,

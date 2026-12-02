@@ -18,7 +18,7 @@ export const describeResult = (
 ): string =>
   results
     .map((result, i) => {
-      const platform = publishers[i]!.platform
+      const platform = publishers[i]?.platform ?? "unknown"
       return Result.match(result, {
         onSuccess: (p) => `✅ **${platform}**${p.url ? ` — ${p.url}` : ""}`,
         onFailure: (e) => `❌ **${platform}** (${e.reason}) — ${e.message}`,

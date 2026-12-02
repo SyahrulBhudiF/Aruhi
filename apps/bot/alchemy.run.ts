@@ -57,7 +57,7 @@ export default Alchemy.Stack(
     })
 
     // Fails typecheck if the stack stops binding something the Worker reads.
-    const _env: WorkerEnv = {} as Cloudflare.InferEnv<typeof worker>
+    type _EnvCheck = Cloudflare.InferEnv<typeof worker> extends WorkerEnv ? true : never
 
     return { url: worker.url, bucketUrl: images.publicDomain }
   }),

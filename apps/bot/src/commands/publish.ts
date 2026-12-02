@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
 import * as HttpClient from "effect/http/HttpClient"
 import { DiscordREST, type Discord, Ix } from "dfx"
 import { describeResult, publishAll } from "@cm/core"
@@ -31,7 +31,9 @@ export const publish = Ix.messageComponent(
     const owner = draftOwner(interaction.message) ?? clicker
     if (!owner) return say("Could not read the draft owner.")
     if (clicker !== owner) return say("This draft belongs to someone else. Run /post yourself.")
-    const account = yield* loadAccount(env.CONFIG, owner)
+    const loaded = yield* loadAccount(env.CONFIG, owner).pipe(Effect.result)
+    if (Result.isFailure(loaded)) return say(loaded.failure.message)
+    const account = loaded.success
     const platforms = connectedPlatforms(account)
     if (platforms.length === 0)
       return say("Connect an account first: `/account connect platform:LinkedIn token:…`.")
@@ -64,8 +66,17 @@ export const publish = Ix.messageComponent(
         )
         yield* edit(describeResult(publishers, results))
       }).pipe(
-        Effect.catch((e: { message: string }) => edit(`❌ ${e.message}`)),
+        Effect.catchTags({
+          DownloadError: (e) => edit(`❌ ${e.message}`),
+          ImageError: (e) => edit(`❌ ${e.message}`),
+        }),
+        Effect.catchCause((cause) =>
+          Effect.logError("Publish failed", cause).pipe(
+            Effect.andThen(edit("❌ Unexpected error while publishing.")),
+          ),
+        ),
         Effect.provideContext(context),
+        Effect.asVoid,
       ),
     )
 

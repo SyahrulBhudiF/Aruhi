@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Data, Effect, Schema } from "effect"
 
 export type Platform = "linkedin" | "instagram"
 
@@ -7,6 +7,17 @@ export interface AccountConfig {
   readonly linkedin?: string | null | undefined
   readonly instagram?: string | null | undefined
 }
+
+const AccountConfigSchema = Schema.Struct({
+  linkedin: Schema.optional(Schema.NullOr(Schema.String)),
+  instagram: Schema.optional(Schema.NullOr(Schema.String)),
+})
+
+const decodeAccount = Schema.decodeUnknownEffect(Schema.fromJsonString(AccountConfigSchema))
+
+export class AccountError extends Data.TaggedError("AccountError")<{
+  readonly message: string
+}> {}
 
 export const PLATFORMS: ReadonlyArray<{ readonly name: string; readonly value: Platform }> = [
   { name: "LinkedIn", value: "linkedin" },
@@ -18,17 +29,29 @@ export const platformLabel = (platform: Platform): string =>
 
 const key = (userId: string) => `discord:${userId}`
 
-export const loadAccount = (kv: KVNamespace, userId: string): Effect.Effect<AccountConfig> =>
-  Effect.promise(async () => {
-    const stored = await kv.get<AccountConfig>(key(userId), "json")
-    return stored ?? {}
+export const loadAccount = Effect.fnUntraced(function* (kv: KVNamespace, userId: string) {
+  const raw = yield* Effect.tryPromise({
+    try: () => kv.get(key(userId)),
+    catch: (e) => new AccountError({ message: `Could not read account settings: ${String(e)}` }),
   })
+  if (raw === null) return {}
+  return yield* decodeAccount(raw).pipe(
+    Effect.mapError(
+      (e) => new AccountError({ message: `Stored account settings are invalid: ${e.message}` }),
+    ),
+  )
+})
 
-export const saveAccount = (
+export const saveAccount = Effect.fnUntraced(function* (
   kv: KVNamespace,
   userId: string,
   account: AccountConfig,
-): Effect.Effect<void> => Effect.promise(() => kv.put(key(userId), JSON.stringify(account)))
+) {
+  yield* Effect.tryPromise({
+    try: () => kv.put(key(userId), JSON.stringify(account)),
+    catch: (e) => new AccountError({ message: `Could not save account settings: ${String(e)}` }),
+  })
+})
 
 export const connectedPlatforms = (account: AccountConfig): ReadonlyArray<Platform> =>
   PLATFORMS.filter((p) => Boolean(account[p.value])).map((p) => p.value)
