@@ -1,6 +1,12 @@
 import { Context, Effect, Layer, type Redacted, Schema } from "effect"
 import * as Req from "effect/http/HttpClientRequest"
-import { PublishError, type Post, type Published, type PublisherService } from "@cm/core"
+import {
+  PublishError,
+  type Image,
+  type Post,
+  type Published,
+  type PublisherService,
+} from "@cm/core"
 import { PlatformClient } from "@cm/core/http"
 import { escapeLittleText } from "./escape.ts"
 
@@ -80,25 +86,48 @@ export class LinkedIn extends Context.Service<LinkedIn, PublisherService>()(
         })
 
         const publish = Effect.fn("LinkedIn.publish")(function* (post: Post) {
+          if (post.images.length === 0)
+            return yield* new PublishError({
+              platform: "linkedin",
+              reason: "rejected",
+              message: "At least one image is required",
+            })
+
           // 1. Who am I? (needs the `openid profile` scopes)
           const me = yield* whoAmI()
           const owner = `urn:li:person:${me.id}`
 
-          // 2. Reserve an upload slot, then PUT the bytes to it.
-          const init = yield* http.json(
-            yield* bodyJson(rest(Req.post(`${API}/rest/images?action=initializeUpload`)), {
-              initializeUploadRequest: { owner },
-            }),
-            InitializeUpload,
-          )
-          yield* http.headers(
-            Req.put(init.value.uploadUrl.href).pipe(
-              Req.bearerToken(token),
-              Req.bodyUint8Array(post.image.bytes, "application/octet-stream"),
-            ),
-          )
+          // 2. Reserve an upload slot per image, then PUT the bytes.
+          const upload = Effect.fnUntraced(function* (image: Image) {
+            const init = yield* http.json(
+              yield* bodyJson(rest(Req.post(`${API}/rest/images?action=initializeUpload`)), {
+                initializeUploadRequest: { owner },
+              }),
+              InitializeUpload,
+            )
+            yield* http.headers(
+              Req.put(init.value.uploadUrl.href).pipe(
+                Req.bearerToken(token),
+                Req.bodyUint8Array(image.bytes, "application/octet-stream"),
+              ),
+            )
 
-          // 3. Create the post. The new post's URN comes back in a header.
+            return {
+              id: init.value.image,
+              ...(image.altText ? { altText: image.altText } : {}),
+            }
+          })
+          const images = yield* Effect.forEach(post.images, upload, { concurrency: 4 })
+
+          // 3. Create the post. A single image uses `media`; two or more use `multiImage`.
+          const media = (image: (typeof images)[number]) => ({
+            id: image.id,
+            ...(image.altText ? { altText: image.altText } : {}),
+          })
+          const content =
+            images.length === 1
+              ? { media: media(images[0]!) }
+              : { multiImage: { images: images.map(media) } }
           const headers = yield* http.headers(
             yield* bodyJson(rest(Req.post(`${API}/rest/posts`)), {
               author: owner,
@@ -109,7 +138,7 @@ export class LinkedIn extends Context.Service<LinkedIn, PublisherService>()(
                 targetEntities: [],
                 thirdPartyDistributionChannels: [],
               },
-              content: { media: { id: init.value.image } },
+              content,
               lifecycleState: "PUBLISHED",
               isReshareDisabledByAuthor: false,
             }),

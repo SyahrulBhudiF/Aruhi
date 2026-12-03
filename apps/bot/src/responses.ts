@@ -3,6 +3,7 @@ import { Discord } from "dfx"
 // InteractionCallbackType / MessageFlags values
 export const CHANNEL_MESSAGE = 4
 export const UPDATE_MESSAGE = 7
+export const MODAL = 9
 export const EPHEMERAL = Discord.MessageFlags.Ephemeral
 export const NO_MENTIONS = { parse: [] } as const
 

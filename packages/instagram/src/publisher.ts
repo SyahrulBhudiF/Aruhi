@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, type Redacted, Schema } from "effect"
+import { Context, Duration, Effect, Layer, type Redacted, Schema } from "effect"
 import * as Req from "effect/http/HttpClientRequest"
 import { PublishError, type Post, type Published, type PublisherService } from "@cm/core"
 import { PlatformClient } from "@cm/core/http"
@@ -81,8 +81,11 @@ export class Instagram extends Context.Service<Instagram, PublisherService>()(
           return { id: first.id, name: first.username ?? "" }
         })
 
-        const waitForContainer = Effect.fn("Instagram.waitForContainer")(
-          function* (id: string) {
+        const waitForContainer = Effect.fn("Instagram.waitForContainer")(function* (
+          id: string,
+          timeout: Duration.Input = "25 seconds",
+        ) {
+          const poll = Effect.gen(function* () {
             for (let i = 0; i < MAX_POLLS; i++) {
               const status = yield* http.json(
                 Req.get(`${base}/${id}`).pipe(
@@ -100,38 +103,88 @@ export class Instagram extends Context.Service<Instagram, PublisherService>()(
               if (i + 1 < MAX_POLLS) yield* wait
             }
             return yield* processingTimeout()
-          },
-          Effect.timeoutOrElse({
-            duration: "25 seconds",
-            orElse: () => Effect.fail(processingTimeout()),
-          }),
-        )
+          })
+
+          return yield* poll.pipe(
+            Effect.timeoutOrElse({
+              duration: timeout,
+              orElse: () => Effect.fail(processingTimeout()),
+            }),
+          )
+        })
 
         const publish = Effect.fn("Instagram.publish")(function* (post: Post) {
-          const imageUrl = post.image.url
-          if (!imageUrl)
+          if (post.images.length === 0)
             return yield* new PublishError({
               platform: "instagram",
               reason: "rejected",
-              message: "Instagram publishing requires a hosted image",
+              message: "At least one image is required",
             })
+          if (post.images.some((image) => !image.url))
+            return yield* new PublishError({
+              platform: "instagram",
+              reason: "rejected",
+              message: "Instagram publishing requires hosted images",
+            })
+
           const me = yield* whoAmI()
           const igUser = me.id
 
-          // 1. Container: Instagram downloads the JPEG from our public URL.
-          const container = yield* http.json(
-            Req.post(`${base}/${igUser}/media`).pipe(
-              Req.setUrlParams({
-                image_url: imageUrl,
-                caption: post.text,
-                access_token: token,
-              }),
-            ),
-            Container,
-          )
+          // 1. Create the container. One image uses a media container; several use a carousel.
+          const container =
+            post.images.length === 1
+              ? yield* http.json(
+                  Req.post(`${base}/${igUser}/media`).pipe(
+                    Req.setUrlParams({
+                      image_url: post.images[0]!.url!,
+                      caption: post.text,
+                      ...(post.images[0]!.altText ? { alt_text: post.images[0]!.altText } : {}),
+                      access_token: token,
+                    }),
+                  ),
+                  Container,
+                )
+              : yield* Effect.gen(function* () {
+                  const children = yield* Effect.forEach(
+                    post.images,
+                    (image) =>
+                      http.json(
+                        Req.post(`${base}/${igUser}/media`).pipe(
+                          Req.setUrlParams({
+                            image_url: image.url!,
+                            is_carousel_item: "true",
+                            ...(image.altText ? { alt_text: image.altText } : {}),
+                            access_token: token,
+                          }),
+                        ),
+                        Container,
+                      ),
+                    { concurrency: 4 },
+                  )
+                  yield* Effect.forEach(
+                    children,
+                    (child) => waitForContainer(child.id, "12 seconds"),
+                    { concurrency: 4 },
+                  )
+
+                  return yield* http.json(
+                    Req.post(`${base}/${igUser}/media`).pipe(
+                      Req.setUrlParams({
+                        media_type: "CAROUSEL",
+                        children: children.map((child) => child.id).join(","),
+                        caption: post.text,
+                        access_token: token,
+                      }),
+                    ),
+                    Container,
+                  )
+                })
 
           // 2. Wait until the container is processed.
-          yield* waitForContainer(container.id)
+          yield* waitForContainer(
+            container.id,
+            post.images.length === 1 ? "25 seconds" : "12 seconds",
+          )
 
           // 3. Publish.
           const published = yield* http.json(

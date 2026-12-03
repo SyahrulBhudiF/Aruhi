@@ -4,9 +4,10 @@ import { connectedPlatforms, loadAccount } from "../accounts.ts"
 import {
   activeDraft,
   draftComponents,
-  draftFooter,
+  draftEmbeds,
   draftState,
   inactiveDraft,
+  readDraft,
   selectionOf,
 } from "../draft.ts"
 import { Env } from "../env.ts"
@@ -23,16 +24,16 @@ export const toggle = Ix.messageComponent(
     const platform = interaction.data.custom_id.split(":")[1]
     if (platform !== "linkedin" && platform !== "instagram") return say("Unknown platform.")
 
-    const embed = interaction.message.embeds[0]
-    if (!embed?.description || !embed.image?.url)
-      return say("This draft is incomplete. Run /post again.")
-
     const loaded = yield* loadAccount(env.ACCOUNTS, draft.owner).pipe(Effect.result)
     if (Result.isFailure(loaded)) return say(loaded.failure.message)
+    const platforms = connectedPlatforms(loaded.success)
+    if (platforms.length === 0)
+      return say("Connect an account first: `/account connect platform:LinkedIn token:…`.")
+    const content = readDraft(interaction.message.embeds, platforms)
+    if (!content) return say("This draft is incomplete. Run /post again.")
     const state = yield* draftState(env.DRAFTS, draft.id, (stub) => stub.isClosed())
     if (Result.isFailure(state)) return say("Could not update the draft. Try again shortly.")
     if (state.success) return say("This draft is already closed.")
-    const platforms = connectedPlatforms(loaded.success)
     const selected = new Set(selectionOf(interaction.data.custom_id))
     if (selected.has(platform)) selected.delete(platform)
     else selected.add(platform)
@@ -41,7 +42,7 @@ export const toggle = Ix.messageComponent(
     return {
       type: UPDATE_MESSAGE,
       data: {
-        embeds: [{ ...embed, footer: { text: draftFooter(chosen) } }],
+        embeds: draftEmbeds(platforms, chosen, content),
         components: draftComponents(platforms, chosen),
       },
     } as const

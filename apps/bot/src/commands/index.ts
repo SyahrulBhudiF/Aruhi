@@ -1,8 +1,19 @@
 import { Ix } from "dfx"
 import { account } from "./account.ts"
+import { alt, altSubmit } from "./alt.ts"
 import { cancel } from "./cancel.ts"
+import { edit, editSubmit } from "./edit.ts"
 import { post } from "./post.ts"
 import { publish } from "./publish.ts"
 import { toggle } from "./toggle.ts"
 
-export const interactions = Ix.builder.add(post).add(publish).add(cancel).add(account).add(toggle)
+export const interactions = Ix.builder
+  .add(post)
+  .add(publish)
+  .add(cancel)
+  .add(account)
+  .add(toggle)
+  .add(edit)
+  .add(editSubmit)
+  .add(alt)
+  .add(altSubmit)

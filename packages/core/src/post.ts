@@ -11,11 +11,13 @@ export interface Account {
 export interface Image {
   readonly bytes: Uint8Array
   readonly url: string | undefined
+  /** Screen-reader description for this image. */
+  readonly altText?: string
 }
 
 export interface Post {
   readonly text: string
-  readonly image: Image
+  readonly images: ReadonlyArray<Image>
 }
 
 export interface Published {

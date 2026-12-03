@@ -1,23 +1,14 @@
 import { Effect, Result } from "effect"
 import * as HttpClient from "effect/http/HttpClient"
 import { DiscordREST, type Discord, Ix } from "dfx"
-import { describeResult, publishAll } from "@cm/core"
+import { describeResult, publishAll, type Post, type Publisher } from "@cm/core"
 import { hostImage, prepareImage } from "@cm/storage"
 import { connectedPlatforms, loadAccount } from "../accounts.ts"
-import { activeDraft, draftState, inactiveDraft, selectionOf } from "../draft.ts"
+import { activeDraft, draftState, inactiveDraft, readDraft, selectionOf } from "../draft.ts"
 import { download } from "../download.ts"
 import { Background, Env } from "../env.ts"
 import { makePublishers } from "../publishers.ts"
 import { NO_MENTIONS, UPDATE_MESSAGE, say } from "../responses.ts"
-
-/** The preview contains the caption and image; the Durable Object only stores publish state. */
-const draftOf = (i: Discord.APIMessageComponentInteraction) => {
-  const embed = i.message.embeds[0]
-
-  return embed?.description && embed.image?.url
-    ? { text: embed.description, imageUrl: embed.image.url }
-    : undefined
-}
 
 export const publish = Ix.messageComponent(
   (customId) => customId === "publish" || customId.startsWith("publish:"),
@@ -37,7 +28,7 @@ export const publish = Ix.messageComponent(
       interaction.data.custom_id === "publish" ? platforms : selectionOf(interaction.data.custom_id)
     const chosen = platforms.filter((p) => selection.includes(p))
     if (chosen.length === 0) return say("Pick at least one platform first.")
-    const draft = draftOf(interaction)
+    const draft = readDraft(interaction.message.embeds, platforms)
     if (!draft) return say("This draft is incomplete. Run /post again.")
     const claimed = yield* draftState(env.DRAFTS, access.id, (stub) =>
       stub.claim("publishing", access.expiresAt),
@@ -66,17 +57,53 @@ export const publish = Ix.messageComponent(
 
     background.run(
       Effect.gen(function* () {
-        const file = yield* download(draft.imageUrl)
-        const bytes = yield* prepareImage(env, file)
-        const image = chosen.includes("instagram")
-          ? yield* hostImage(env, bytes)
-          : { bytes, url: undefined }
+        const prepared = yield* Effect.forEach(
+          draft.images,
+          (image) =>
+            download(image.url).pipe(
+              Effect.flatMap((bytes) => prepareImage(env, bytes)),
+              Effect.map((bytes) => ({ bytes, altText: image.altText })),
+            ),
+          { concurrency: 4 },
+        )
+        const images = chosen.includes("instagram")
+          ? yield* Effect.forEach(
+              prepared,
+              (image) =>
+                hostImage(env, image.bytes).pipe(
+                  Effect.map((hosted) => ({
+                    ...hosted,
+                    ...(image.altText ? { altText: image.altText } : {}),
+                  })),
+                ),
+              { concurrency: 4 },
+            )
+          : prepared.map((image) => ({
+              bytes: image.bytes,
+              url: undefined,
+              ...(image.altText ? { altText: image.altText } : {}),
+            }))
         const publishers = (yield* makePublishers(account, {
           linkedin: env.LINKEDIN_API_VERSION,
           instagram: env.INSTAGRAM_API_VERSION,
         })).filter((p) => chosen.includes(p.platform))
-        const results = yield* publishAll(publishers, { text: draft.text, image })
-        return describeResult(publishers, results)
+        const captions: Record<string, string> = {
+          linkedin: draft.linkedinText,
+          instagram: draft.instagramText,
+        }
+        const targeted: ReadonlyArray<Publisher> = publishers.map((publisher) => ({
+          platform: publisher.platform,
+          publish: (post: Post) =>
+            publisher.publish({
+              ...post,
+              text: captions[publisher.platform] ?? post.text,
+            }),
+        }))
+        const results = yield* publishAll(targeted, {
+          text: draft.linkedinText || draft.instagramText,
+          images,
+        })
+        return describeResult(targeted, results)
       }).pipe(
         Effect.scoped,
         Effect.timeout("22 seconds"),

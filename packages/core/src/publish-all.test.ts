@@ -2,7 +2,7 @@ import { Effect, Result } from "effect"
 import { expect, it } from "vitest"
 import { PublishError, publishAll, describeResult, type Publisher } from "./index.ts"
 
-const post = { text: "hi", image: { bytes: new Uint8Array(), url: "https://x/y.jpg" } }
+const post = { text: "hi", images: [{ bytes: new Uint8Array(), url: "https://x/y.jpg" }] }
 
 const ok: Publisher = {
   platform: "linkedin",

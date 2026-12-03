@@ -2,6 +2,19 @@ import { afterEach, beforeAll, expect, it, vi } from "vitest"
 import type { WorkerEnv } from "./env.ts"
 import { fetch as workerFetch } from "./worker.ts"
 
+type InteractionBody = {
+  type: number
+  data: {
+    embeds: Array<{
+      title?: string
+      description?: string
+      image?: { url?: string }
+      fields?: Array<{ name: string; value: string }>
+    }>
+    components: Array<Record<string, unknown>>
+  }
+}
+
 const endpoint = "https://bot.example.test"
 const imageUrl = "https://cdn.discordapp.com/attachments/1/2/post.jpg?ex=example"
 const owner = "111"
@@ -106,7 +119,13 @@ it("accepts a freshly signed Discord ping, rejects stale and tampered payloads",
 
 it("denies all draft actions without a matching owner, before reading accounts or mutating state", async () => {
   const { send, claim, readAccount, wait } = fixture()
-  for (const customId of ["cancel", "toggle:linkedin:linkedin", "publish:linkedin"]) {
+  for (const customId of [
+    "cancel",
+    "toggle:linkedin:linkedin",
+    "publish:linkedin",
+    "edit:linkedin",
+    "alt:linkedin",
+  ]) {
     for (const draftOwner of ["222", null]) {
       const response = await send(await request(component(customId, owner, draftOwner)))
       expect(await response.json()).toMatchObject({
@@ -186,4 +205,282 @@ it("acknowledges /account test before checking the providers", async () => {
   expect(calls.some((call) => call.method === "PATCH" && call.url.includes("/webhooks/"))).toBe(
     true,
   )
+})
+
+it("creates a draft with every attached image", async () => {
+  const { send } = fixture()
+  const interaction = {
+    id: snowflake(),
+    application_id: "1234",
+    type: 2,
+    token: "fixture-interaction-token",
+    data: {
+      id: "post-command",
+      name: "post",
+      type: 1,
+      options: [
+        { name: "text", type: 3, value: "Two images" },
+        { name: "image", type: 11, value: "att1" },
+        { name: "image2", type: 11, value: "att2" },
+      ],
+      resolved: {
+        attachments: {
+          att1: {
+            id: "att1",
+            url: "https://cdn.discordapp.com/attachments/1/2/one.png",
+            content_type: "image/png",
+            size: 100,
+          },
+          att2: {
+            id: "att2",
+            url: "https://cdn.discordapp.com/attachments/1/2/two.png",
+            content_type: "image/jpeg",
+            size: 200,
+          },
+        },
+      },
+    },
+    user: { id: owner },
+  }
+
+  const response = await send(await request(interaction))
+  const body = (await response.json()) as InteractionBody
+  expect(body).toMatchObject({ type: 4, data: { flags: 64 } })
+  expect(body.data.embeds).toHaveLength(3)
+  expect(body.data.embeds[0]).toMatchObject({
+    title: "LinkedIn caption",
+    description: "Two images",
+  })
+  expect(body.data.embeds[1]).toMatchObject({
+    title: "Image 1",
+    image: { url: "https://cdn.discordapp.com/attachments/1/2/one.png" },
+  })
+  expect(body.data.embeds[2]).toMatchObject({
+    title: "Image 2",
+    image: { url: "https://cdn.discordapp.com/attachments/1/2/two.png" },
+  })
+})
+
+it("opens the editor with caption and image replacement fields", async () => {
+  const { send } = fixture()
+  const response = await send(await request(component("edit:linkedin")))
+  const body = (await response.json()) as InteractionBody
+  expect(body).toMatchObject({
+    type: 9,
+    data: { custom_id: "edit:linkedin", title: "Edit draft" },
+  })
+  expect(body.data.components).toHaveLength(2)
+  expect(body.data.components[0]).toMatchObject({
+    type: 18,
+    label: "LinkedIn caption",
+    component: { type: 4, custom_id: "caption_linkedin", value: "Sample caption" },
+  })
+  expect(body.data.components[1]).toMatchObject({
+    type: 18,
+    component: { type: 19, custom_id: "images", min_values: 0, max_values: 4 },
+  })
+})
+
+it("replaces the draft images with files uploaded in the editor", async () => {
+  const { send } = fixture()
+  const interaction = {
+    id: snowflake(),
+    application_id: "1234",
+    type: 5,
+    token: "fixture-interaction-token",
+    data: {
+      custom_id: "edit:linkedin",
+      components: [
+        {
+          type: 18,
+          component: { type: 4, custom_id: "caption_linkedin", value: "New caption" },
+        },
+        {
+          type: 18,
+          component: { type: 19, custom_id: "images", values: ["att1", "att2"] },
+        },
+      ],
+      resolved: {
+        attachments: {
+          att1: {
+            id: "att1",
+            url: "https://cdn.discordapp.com/attachments/3/4/new-one.png",
+            content_type: "image/png",
+            size: 100,
+          },
+          att2: {
+            id: "att2",
+            url: "https://cdn.discordapp.com/attachments/3/4/new-two.webp",
+            content_type: "image/webp",
+            size: 200,
+          },
+        },
+      },
+    },
+    user: { id: owner },
+    message: {
+      id: snowflake(),
+      interaction_metadata: { user: { id: owner } },
+      embeds: [{ title: "LinkedIn caption", description: "Old caption", image: { url: imageUrl } }],
+    },
+  }
+
+  const response = await send(await request(interaction))
+  const body = (await response.json()) as InteractionBody
+  expect(body).toMatchObject({ type: 7 })
+  expect(body.data.embeds).toHaveLength(3)
+  expect(body.data.embeds[0]).toMatchObject({
+    title: "LinkedIn caption",
+    description: "New caption",
+  })
+  expect(body.data.embeds[1]).toMatchObject({
+    title: "Image 1",
+    image: { url: "https://cdn.discordapp.com/attachments/3/4/new-one.png" },
+  })
+  expect(body.data.embeds[2]).toMatchObject({
+    title: "Image 2",
+    image: { url: "https://cdn.discordapp.com/attachments/3/4/new-two.webp" },
+  })
+})
+
+it("opens the per-image alt-text editor", async () => {
+  const { send } = fixture()
+  const interaction = {
+    id: snowflake(),
+    application_id: "1234",
+    type: 3,
+    token: "fixture-interaction-token",
+    data: { custom_id: "alt:linkedin", component_type: 2 },
+    user: { id: owner },
+    message: {
+      id: snowflake(),
+      interaction_metadata: { user: { id: owner } },
+      embeds: [
+        { title: "LinkedIn caption", description: "Caption" },
+        {
+          title: "Image 1",
+          image: { url: imageUrl },
+          fields: [{ name: "Alt text", value: "Old one" }],
+        },
+        {
+          title: "Image 2",
+          image: { url: "https://cdn.discordapp.com/attachments/1/2/two.jpg" },
+          fields: [{ name: "Alt text", value: "Old two" }],
+        },
+      ],
+    },
+  }
+
+  const response = await send(await request(interaction))
+  const body = (await response.json()) as InteractionBody
+  expect(body).toMatchObject({
+    type: 9,
+    data: { custom_id: "alt:linkedin", title: "Edit alt text" },
+  })
+  expect(body.data.components).toHaveLength(2)
+  expect(body.data.components[0]).toMatchObject({
+    type: 18,
+    label: "Image 1 alt text",
+    component: { type: 4, custom_id: "alt_1", value: "Old one" },
+  })
+  expect(body.data.components[1]).toMatchObject({
+    type: 18,
+    label: "Image 2 alt text",
+    component: { type: 4, custom_id: "alt_2", value: "Old two" },
+  })
+})
+
+it("saves and clears alt text per image", async () => {
+  const { send } = fixture()
+  const interaction = {
+    id: snowflake(),
+    application_id: "1234",
+    type: 5,
+    token: "fixture-interaction-token",
+    data: {
+      custom_id: "alt:linkedin",
+      components: [
+        { type: 18, component: { type: 4, custom_id: "alt_1", value: "New one" } },
+        { type: 18, component: { type: 4, custom_id: "alt_2", value: "" } },
+      ],
+    },
+    user: { id: owner },
+    message: {
+      id: snowflake(),
+      interaction_metadata: { user: { id: owner } },
+      embeds: [
+        { title: "LinkedIn caption", description: "Caption" },
+        {
+          title: "Image 1",
+          image: { url: imageUrl },
+          fields: [{ name: "Alt text", value: "Old one" }],
+        },
+        {
+          title: "Image 2",
+          image: { url: "https://cdn.discordapp.com/attachments/1/2/two.jpg" },
+          fields: [{ name: "Alt text", value: "Old two" }],
+        },
+      ],
+    },
+  }
+
+  const response = await send(await request(interaction))
+  const body = (await response.json()) as InteractionBody
+  expect(body).toMatchObject({ type: 7 })
+  expect(body.data.embeds).toHaveLength(3)
+  expect(body.data.embeds[1]).toMatchObject({
+    title: "Image 1",
+    fields: [{ name: "Alt text", value: "New one" }],
+  })
+  expect(body.data.embeds[2]).toMatchObject({
+    title: "Image 2",
+  })
+  expect(body.data.embeds[2]?.fields).toBeUndefined()
+})
+
+it("rejects a non-image upload before changing the draft", async () => {
+  const f = fixture()
+  const interaction = {
+    id: snowflake(),
+    application_id: "1234",
+    type: 5,
+    token: "fixture-interaction-token",
+    data: {
+      custom_id: "edit:linkedin",
+      components: [
+        {
+          type: 18,
+          component: { type: 4, custom_id: "caption_linkedin", value: "New caption" },
+        },
+        {
+          type: 18,
+          component: { type: 19, custom_id: "images", values: ["att1"] },
+        },
+      ],
+      resolved: {
+        attachments: {
+          att1: {
+            id: "att1",
+            url: "https://cdn.discordapp.com/attachments/3/4/bad.pdf",
+            content_type: "application/pdf",
+            size: 100,
+          },
+        },
+      },
+    },
+    user: { id: owner },
+    message: {
+      id: snowflake(),
+      interaction_metadata: { user: { id: owner } },
+      embeds: [{ title: "LinkedIn caption", description: "Old caption", image: { url: imageUrl } }],
+    },
+  }
+
+  const response = await f.send(await request(interaction))
+  expect(await response.json()).toMatchObject({
+    type: 4,
+    data: { content: "Each image must be a JPEG, PNG or WebP file." },
+  })
+  expect(f.claim).not.toHaveBeenCalled()
+  expect(f.wait).toHaveLength(0)
 })

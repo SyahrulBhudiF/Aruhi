@@ -2,6 +2,7 @@ import { Effect, Redacted } from "effect"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
+import type { Image } from "@cm/core"
 import { expect, it } from "vitest"
 import { escapeLittleText } from "./escape.ts"
 import { LinkedIn } from "./publisher.ts"
@@ -17,17 +18,29 @@ const UPLOAD_URL =
   "https://www.linkedin.com/dms-uploads/C4E10AQF/uploaded-image/0?ut=signed%20value"
 const TOKEN = "secret-linkedin-token"
 
-const publish = Effect.gen(function* () {
-  const linkedin = yield* LinkedIn
+const DEFAULT_IMAGES: ReadonlyArray<Image> = [{ bytes: new Uint8Array([1]), url: undefined }]
 
-  return yield* linkedin.publish({
-    text: "hello_world",
-    image: { bytes: new Uint8Array([1]), url: undefined },
-  })
-}).pipe(Effect.provide(LinkedIn.layer({ accessToken: Redacted.make(TOKEN), apiVersion: "202611" })))
+const publishWith = (images: ReadonlyArray<Image> = DEFAULT_IMAGES) =>
+  Effect.gen(function* () {
+    const linkedin = yield* LinkedIn
 
-const run = (uploadUrl = UPLOAD_URL, postId = "urn:li:share:99") => {
+    return yield* linkedin.publish({
+      text: "hello_world",
+      images,
+    })
+  }).pipe(
+    Effect.provide(LinkedIn.layer({ accessToken: Redacted.make(TOKEN), apiVersion: "202611" })),
+  )
+
+const publish = publishWith()
+
+const run = (
+  uploadUrl = UPLOAD_URL,
+  postId = "urn:li:share:99",
+  images: ReadonlyArray<Image> = DEFAULT_IMAGES,
+) => {
   const calls: Array<{ method: string; url: string; body: string | undefined }> = []
+  let uploads = 0
   const fake = HttpClient.make((request, url) => {
     expect(request.headers.authorization).toBe(`Bearer ${TOKEN}`)
     const body =
@@ -45,16 +58,21 @@ const run = (uploadUrl = UPLOAD_URL, postId = "urn:li:share:99") => {
         ),
       )
     if (request.url.endsWith("/v2/userinfo")) return reply(200, { sub: "abc" })
-    if (request.url.includes("initializeUpload"))
+    if (request.url.includes("initializeUpload")) {
+      uploads += 1
       return reply(200, {
-        value: { uploadUrl, image: "urn:li:image:1" },
+        value: { uploadUrl, image: `urn:li:image:${uploads}` },
       })
+    }
     if (request.method === "PUT") return reply(201, {})
 
     return reply(201, {}, { "x-restli-id": postId })
   })
 
-  return { calls, program: publish.pipe(Effect.provideService(HttpClient.HttpClient, fake)) }
+  return {
+    calls,
+    program: publishWith(images).pipe(Effect.provideService(HttpClient.HttpClient, fake)),
+  }
 }
 
 it("uploads bytes without a hosted image, then creates the post", async () => {
@@ -71,6 +89,32 @@ it("uploads bytes without a hosted image, then creates the post", async () => {
   expect(calls[3]!.body).toContain("hello\\\\_world")
   expect(calls[3]!.body).toContain("urn:li:person:abc")
   expect(calls[3]!.body).toContain("urn:li:image:1")
+  expect(calls[3]!.body).toContain('"media"')
+})
+
+it("includes alt text in the post body", async () => {
+  const { calls, program } = run(UPLOAD_URL, "urn:li:share:99", [
+    { bytes: new Uint8Array([1]), url: undefined, altText: "A cat on a desk" },
+  ])
+  await Effect.runPromise(program)
+  expect(calls[3]!.body).toContain('"altText":"A cat on a desk"')
+})
+
+it("uploads every image and gives each one its own alt text", async () => {
+  const { calls, program } = run(UPLOAD_URL, "urn:li:share:99", [
+    { bytes: new Uint8Array([1]), url: undefined, altText: "First image" },
+    { bytes: new Uint8Array([2]), url: undefined, altText: "Second image" },
+  ])
+  await Effect.runPromise(program)
+
+  const post = calls.find((call) => call.url.endsWith("/rest/posts"))
+  expect(calls.filter((call) => call.url.includes("initializeUpload"))).toHaveLength(2)
+  expect(calls.filter((call) => call.method === "PUT")).toHaveLength(2)
+  expect(post?.body).toContain('"multiImage"')
+  expect(post?.body).toContain("urn:li:image:1")
+  expect(post?.body).toContain("urn:li:image:2")
+  expect(post?.body).toContain('"altText":"First image"')
+  expect(post?.body).toContain('"altText":"Second image"')
 })
 
 it.each([
