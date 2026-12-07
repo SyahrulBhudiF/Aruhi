@@ -33,7 +33,7 @@ it("retries transient read errors, with a single cap across status and transport
   })
   const query = PlatformClient.use((client) => client.json(get, Schema.String))
   const failure = await Effect.runPromise(Effect.flip(run(fake, query)))
-  expect(failure).toMatchObject({ reason: "rejected", message: "Provider returned HTTP 503" })
+  expect(failure).toMatchObject({ reason: "network", message: "Provider returned HTTP 503" })
   expect(calls).toBe(3)
 })
 
@@ -57,7 +57,7 @@ it.each([Req.post(URL), Req.put(URL)])(
     })
     expect(calls).toBe(1)
     const status = await Effect.runPromise(Effect.flip(run(fake, second)))
-    expect(status).toMatchObject({ reason: "rejected", message: "Provider returned HTTP 503" })
+    expect(status).toMatchObject({ reason: "network", message: "Provider returned HTTP 503" })
     expect(calls).toBe(2)
   },
 )

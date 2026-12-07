@@ -206,6 +206,13 @@ describe("draftEmbeds", () => {
     expect(readDraft(embeds, ["linkedin"])).toEqual(textOnly)
   })
 
+  it("overrides the footer for a published result", () => {
+    const textOnly = { linkedinText: "Text only", instagramText: "", images: [] }
+    const embeds = draftEmbeds(["linkedin"], ["linkedin"], textOnly, "Published to LinkedIn")
+
+    expect(embeds[0]?.footer).toEqual({ text: "Published to LinkedIn" })
+  })
+
   it("round-trips a link preview on the LinkedIn caption", () => {
     const linked = {
       linkedinText: "Read this",

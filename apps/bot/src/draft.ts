@@ -172,6 +172,7 @@ export const draftEmbeds = (
   platforms: ReadonlyArray<Platform>,
   selected: ReadonlyArray<Platform>,
   content: DraftContent,
+  footer: string = draftFooter(selected),
 ): ReadonlyArray<Discord.RichEmbed> => {
   const captions: Array<Discord.RichEmbed> = platforms.map((platform) => {
     const link = platform === "linkedin" ? content.link : undefined
@@ -197,7 +198,7 @@ export const draftEmbeds = (
   }))
   const embeds = [...captions, ...images]
   const last = embeds.length - 1
-  if (last >= 0) embeds[last] = { ...embeds[last], footer: { text: draftFooter(selected) } }
+  if (last >= 0) embeds[last] = { ...embeds[last], footer: { text: footer } }
 
   return embeds
 }

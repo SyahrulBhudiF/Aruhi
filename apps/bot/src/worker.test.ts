@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, expect, it, vi } from "vitest"
+import type { PublishOutcome } from "./draft-state.ts"
 import type { WorkerEnv } from "./env.ts"
 import { fetch as workerFetch } from "./worker.ts"
 
@@ -53,13 +54,38 @@ const request = async (data: object, timestamp = Math.floor(Date.now() / 1000)) 
   })
 }
 
-const fixture = (account: Record<string, string> = { linkedin: "fixture-linkedin-token" }) => {
+const fixture = (
+  account: Record<string, string> = { linkedin: "fixture-linkedin-token" },
+  initialOutcomes?: ReadonlyArray<PublishOutcome>,
+) => {
   let status: "publishing" | "cancelled" | undefined
-  let result: string | undefined
+  let outcomes = initialOutcomes
+  let summary: string | undefined
+  let retrying = false
   const claim = vi.fn(async (action: "publishing" | "cancelled") => {
-    if (status !== undefined) return { claimed: false, result }
+    if (status !== undefined || outcomes !== undefined) return { claimed: false, result: summary }
     status = action
     return { claimed: true, result: undefined }
+  })
+  const retry = vi.fn(async () => {
+    if (retrying)
+      return {
+        claimed: false,
+        failed: [],
+        missing: [],
+        outcomes: outcomes ?? [],
+        summary,
+        retrying: true,
+      }
+    if (!outcomes)
+      return { claimed: false, failed: [], missing: [], outcomes: [], summary, retrying: false }
+    const failed = outcomes
+      .filter((outcome) => !outcome.ok && outcome.retryable)
+      .map((outcome) => outcome.platform)
+    if (failed.length === 0)
+      return { claimed: false, failed, missing: [], outcomes, summary, retrying: false }
+    retrying = true
+    return { claimed: true, failed, missing: [], outcomes, summary, retrying: false }
   })
   const readAccount = vi.fn(async () => account)
   const wait: Promise<unknown>[] = []
@@ -71,20 +97,30 @@ const fixture = (account: Record<string, string> = { linkedin: "fixture-linkedin
     DRAFTS: {
       getByName: () => ({
         claim,
-        isClosed: async () => status !== undefined,
-        finish: async (content: string) => {
-          result = content
+        isClosed: async () => status !== undefined || outcomes !== undefined,
+        finish: async (next: ReadonlyArray<PublishOutcome>, nextSummary: string) => {
+          outcomes = next
+          summary = nextSummary
+          retrying = false
         },
+        retry,
       }),
     },
   } as unknown as WorkerEnv
   const ctx = {
     waitUntil: (effect: Promise<unknown>) => wait.push(effect),
   } as unknown as ExecutionContext
-  return { send: (r: Request) => workerFetch(r, env, ctx), wait, claim, readAccount }
+  return {
+    send: (r: Request) => workerFetch(r, env, ctx),
+    wait,
+    claim,
+    readAccount,
+    retry,
+    outcomes: () => outcomes,
+  }
 }
 
-const stubLinkedIn = () => {
+const stubLinkedIn = (postStatus = 201) => {
   const calls: Array<{ method: string; url: string; body: string | undefined }> = []
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const incoming = input instanceof Request ? input : new Request(input, init)
@@ -96,7 +132,7 @@ const stubLinkedIn = () => {
     if (incoming.url.endsWith("/v2/userinfo")) return Response.json({ sub: "abc" })
     if (incoming.url.endsWith("/rest/posts"))
       return new Response(null, {
-        status: 201,
+        status: postStatus,
         headers: { "x-restli-id": "urn:li:share:99" },
       })
     return Response.json({})
@@ -123,6 +159,20 @@ const component = (
   },
 })
 
+const retryInteraction = () => ({
+  id: snowflake(),
+  application_id: "1234",
+  type: 3,
+  token: "fixture-interaction-token",
+  data: { custom_id: "retry", component_type: 2 },
+  user: { id: owner },
+  message: {
+    id: snowflake(),
+    interaction_metadata: { user: { id: owner } },
+    embeds: [{ title: "LinkedIn caption", description: "Retry me" }],
+  },
+})
+
 it("accepts a freshly signed Discord ping, rejects stale and tampered payloads", async () => {
   const { send } = fixture()
   const now = Math.floor(Date.now() / 1000)
@@ -143,6 +193,7 @@ it("denies all draft actions without a matching owner, before reading accounts o
     "cancel",
     "toggle:linkedin:linkedin",
     "publish:linkedin",
+    "retry",
     "edit:linkedin",
     "alt:linkedin",
   ]) {
@@ -225,6 +276,29 @@ it("acknowledges /account test before checking the providers", async () => {
   expect(calls.some((call) => call.method === "PATCH" && call.url.includes("/webhooks/"))).toBe(
     true,
   )
+})
+
+it("answers /help with the command summary", async () => {
+  const { send } = fixture()
+  const interaction = {
+    id: snowflake(),
+    application_id: "1234",
+    type: 2,
+    token: "fixture-interaction-token",
+    data: { id: "help-command", name: "help", type: 1 },
+    user: { id: owner },
+  }
+
+  const response = await send(await request(interaction))
+  const body = (await response.json()) as {
+    type: number
+    data: { flags: number; content: string }
+  }
+  expect(body).toMatchObject({ type: 4, data: { flags: 64 } })
+  expect(body.data.content).toContain("/post text:")
+  expect(body.data.content).toContain("/account connect")
+  expect(body.data.content).toContain("Text-only and link drafts go to LinkedIn only")
+  expect(body.data.content.length).toBeLessThan(2000)
 })
 
 it("creates a draft with every attached image", async () => {
@@ -582,6 +656,61 @@ it("publishes a link draft with an article card", async () => {
   expect(post?.body).toContain('"source":"https://example.com/article"')
   expect(post?.body).toContain('"title":"An article"')
   expect(post?.body).toContain('"description":"A summary"')
+})
+
+it("retries only the failed platform", async () => {
+  const failure: PublishOutcome = {
+    platform: "linkedin",
+    ok: false,
+    reason: "auth",
+    message: "Provider returned HTTP 401",
+    retryable: true,
+  }
+  const f = fixture({ linkedin: "fixture-linkedin-token" }, [failure])
+  const calls = stubLinkedIn()
+  const response = await f.send(await request(retryInteraction()))
+  expect(await response.json()).toMatchObject({ type: 7, data: { content: "⏳ Retrying…" } })
+  await Promise.all(f.wait)
+  expect(f.retry).toHaveBeenCalledTimes(1)
+  const post = calls.find((call) => call.url.endsWith("/rest/posts"))
+  expect(post?.body).toContain('"commentary":"Retry me"')
+  const edit = calls.find((call) => call.method === "PATCH")
+  expect(edit?.body).toContain("✅ **LinkedIn**")
+  expect(edit?.body).not.toContain("Retry failed")
+  expect(f.outcomes()).toEqual([
+    {
+      platform: "linkedin",
+      ok: true,
+      url: "https://www.linkedin.com/feed/update/urn:li:share:99",
+    },
+  ])
+})
+
+it("keeps the retry button when the retry fails again", async () => {
+  const failure: PublishOutcome = {
+    platform: "linkedin",
+    ok: false,
+    reason: "auth",
+    message: "Provider returned HTTP 401",
+    retryable: true,
+  }
+  const f = fixture({ linkedin: "fixture-linkedin-token" }, [failure])
+  const calls = stubLinkedIn(401)
+  const response = await f.send(await request(retryInteraction()))
+  expect(await response.json()).toMatchObject({ type: 7 })
+  await Promise.all(f.wait)
+  const edit = calls.find((call) => call.method === "PATCH")
+  expect(edit?.body).toContain("Provider returned HTTP 401")
+  expect(edit?.body).toContain("Retry failed")
+  expect(f.outcomes()).toEqual([
+    {
+      platform: "linkedin",
+      ok: false,
+      reason: "auth",
+      message: "Provider returned HTTP 401",
+      retryable: true,
+    },
+  ])
 })
 
 it("opens the editor with caption and image replacement fields", async () => {

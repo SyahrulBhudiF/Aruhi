@@ -1,20 +1,25 @@
 import { Effect, Result } from "effect"
 import * as HttpClient from "effect/http/HttpClient"
 import { DiscordREST, type Discord, Ix } from "dfx"
-import { describeResult, publishAll, type Post, type Publisher } from "@cm/core"
-import { hostImage, prepareImage } from "@cm/storage"
 import { connectedPlatforms, loadAccount } from "../accounts.ts"
 import {
   activeDraft,
   availablePlatforms,
+  draftEmbeds,
   draftState,
   inactiveDraft,
   readDraft,
   selectionOf,
 } from "../draft.ts"
-import { download } from "../download.ts"
 import { Background, Env } from "../env.ts"
-import { makePublishers } from "../publishers.ts"
+import {
+  describeOutcomes,
+  failedOutcomes,
+  publishTo,
+  resultContent,
+  resultFooter,
+  retryComponents,
+} from "../publish-job.ts"
 import { NO_MENTIONS, UPDATE_MESSAGE, say } from "../responses.ts"
 
 export const publish = Ix.messageComponent(
@@ -57,10 +62,14 @@ export const publish = Ix.messageComponent(
     const rest = yield* DiscordREST
     const background = yield* Background
     const context = yield* Effect.context<HttpClient.HttpClient>()
-    const edit = (content: string) =>
+    const edit = (
+      content: string,
+      embeds: ReadonlyArray<Discord.RichEmbed>,
+      components: ReadonlyArray<Discord.ActionRowComponentForMessageRequest>,
+    ) =>
       rest
         .updateOriginalWebhookMessage(env.DISCORD_APPLICATION_ID, interaction.token, {
-          payload: { content, embeds: [], components: [], allowed_mentions: NO_MENTIONS },
+          payload: { content, embeds, components, allowed_mentions: NO_MENTIONS },
         })
         .pipe(
           Effect.withTracerEnabled(false),
@@ -69,80 +78,52 @@ export const publish = Ix.messageComponent(
         )
 
     background.run(
-      Effect.gen(function* () {
-        const prepared = yield* Effect.forEach(
-          draft.images,
-          (image) =>
-            download(image.url).pipe(
-              Effect.flatMap((bytes) => prepareImage(env, bytes)),
-              Effect.map((bytes) => ({ bytes, altText: image.altText })),
-            ),
-          { concurrency: 4 },
-        )
-        const images = chosen.includes("instagram")
-          ? yield* Effect.forEach(
-              prepared,
-              (image) =>
-                hostImage(env, image.bytes).pipe(
-                  Effect.map((hosted) => ({
-                    ...hosted,
-                    ...(image.altText ? { altText: image.altText } : {}),
-                  })),
-                ),
-              { concurrency: 4 },
-            )
-          : prepared.map((image) => ({
-              bytes: image.bytes,
-              url: undefined,
-              ...(image.altText ? { altText: image.altText } : {}),
-            }))
-        const publishers = (yield* makePublishers(account, {
-          linkedin: env.LINKEDIN_API_VERSION,
-          instagram: env.INSTAGRAM_API_VERSION,
-        })).filter((p) => chosen.includes(p.platform))
-        const captions: Record<string, string> = {
-          linkedin: draft.linkedinText,
-          instagram: draft.instagramText,
-        }
-        const targeted: ReadonlyArray<Publisher> = publishers.map((publisher) => ({
-          platform: publisher.platform,
-          publish: (post: Post) =>
-            publisher.publish({
-              ...post,
-              text: captions[publisher.platform] ?? post.text,
-            }),
-        }))
-        const results = yield* publishAll(targeted, {
-          text: draft.linkedinText || draft.instagramText,
-          images,
-          ...(draft.link ? { link: draft.link } : {}),
-        })
-        return describeResult(targeted, results)
-      }).pipe(
-        Effect.scoped,
+      publishTo(env, account, draft, chosen).pipe(
         Effect.timeout("22 seconds"),
         Effect.catchTags({
-          DownloadError: (e) => Effect.succeed(`❌ ${e.message}`),
-          ImageError: (e) => Effect.succeed(`❌ ${e.message}`),
+          DownloadError: (error) =>
+            Effect.succeed(failedOutcomes(chosen, "rejected", error.message, false)),
+          ImageError: (error) =>
+            Effect.succeed(failedOutcomes(chosen, "rejected", error.message, false)),
           TimeoutError: () =>
-            Effect.succeed("❌ Publishing timed out. Check each platform before posting again."),
+            Effect.succeed(
+              failedOutcomes(
+                chosen,
+                "network",
+                "Publishing timed out. Check each platform before retrying.",
+                false,
+              ),
+            ),
         }),
         Effect.catchCause(() =>
           Effect.logError("Publish failed unexpectedly").pipe(
-            Effect.as("❌ Unexpected publish error. Check each platform before posting again."),
+            Effect.as(
+              failedOutcomes(
+                chosen,
+                "network",
+                "Unexpected publish error. Check each platform before retrying.",
+                false,
+              ),
+            ),
           ),
         ),
-        Effect.tap((result) =>
+        Effect.tap((outcomes) =>
           Effect.all(
             [
-              draftState(env.DRAFTS, access.id, (stub) => stub.finish(result)).pipe(
+              draftState(env.DRAFTS, access.id, (stub) =>
+                stub.finish(outcomes, describeOutcomes(outcomes)),
+              ).pipe(
                 Effect.flatMap((saved) =>
                   Result.isFailure(saved)
                     ? Effect.logWarning("Could not save the draft result")
                     : Effect.void,
                 ),
               ),
-              edit(result),
+              edit(
+                resultContent(outcomes),
+                draftEmbeds(chosen, chosen, draft, resultFooter(outcomes)),
+                retryComponents(outcomes),
+              ),
             ],
             { concurrency: 2 },
           ),
@@ -155,7 +136,11 @@ export const publish = Ix.messageComponent(
     // The durable claim prevents duplicates; the message update only provides feedback.
     return {
       type: UPDATE_MESSAGE,
-      data: { content: "⏳ Publishing…", embeds: [], components: [] },
+      data: {
+        content: "⏳ Publishing…",
+        embeds: interaction.message.embeds ?? [],
+        components: [],
+      },
     } as const
   }),
 )

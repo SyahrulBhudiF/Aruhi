@@ -11,7 +11,7 @@ export const PLATFORMS: ReadonlyArray<{ readonly name: string; readonly value: P
   { name: "Instagram", value: "instagram" },
 ]
 
-export const platformLabel = (platform: Platform): string =>
+export const platformLabel = (platform: string): string =>
   PLATFORMS.find((p) => p.value === platform)?.name ?? platform
 
 const decodeAccount = Schema.decodeUnknownSync(AccountConfigSchema)

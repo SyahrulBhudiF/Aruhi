@@ -11,7 +11,13 @@ import type { Platform } from "./post.ts"
 const MAX_JSON_BYTES = 256 * 1024
 
 const reasonForStatus = (status: number): PublishError["reason"] =>
-  status === 401 || status === 403 ? "auth" : status === 429 ? "rate_limit" : "rejected"
+  status === 401 || status === 403
+    ? "auth"
+    : status === 429
+      ? "rate_limit"
+      : status >= 500
+        ? "network"
+        : "rejected"
 
 export interface PlatformClientService {
   /** Times out waiting for a response; the caller owns its body. Prefer `json` or `headers`. */
