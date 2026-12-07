@@ -1,29 +1,29 @@
 # Aruhi
 
-A Discord bot for publishing a caption and up to four images to a LinkedIn personal profile, an Instagram professional account, or both.
+A Discord bot for publishing a caption with up to four images, a LinkedIn link preview, or text only to a LinkedIn personal profile, an Instagram professional account, or both.
 
-Connect your accounts with `/account connect`, then run `/post text:<caption> image:<file>`. Add `image2`, `image3`, and `image4` for a multi-image post. The private preview keeps a separate caption for each connected platform. Click **Edit** to change either caption or replace the images, and **Alt text** to edit each image's description; use the ✅/⬜ toggles to pick where it goes, then click **Publish**. Discord shows a separate result per platform. Only the person who created the draft can edit, toggle, or publish it, and the draft expires after 24 hours.
+Connect your accounts with `/account connect`, then run `/post text:<caption>`. Add up to four images with `image`..`image4`, or add `link` for a LinkedIn link preview; with neither, the draft is text only. The private preview keeps a separate caption for each connected platform. Click **Edit** to change either caption or replace the images, **Alt text** to edit each image's description, or **Link** to change the link card; use the ✅/⬜ toggles to pick where it goes, then click **Publish**. Discord shows a separate result per platform. Only the person who created the draft can edit, toggle, or publish it, and the draft expires after 24 hours.
 
 ## Commands
 
-| Command                                                         | What it does                                               |
-| --------------------------------------------------------------- | ---------------------------------------------------------- |
-| `/post text:<caption> image:<file> [image2..4]`                 | Create a private draft with up to four images and controls |
-| `/account connect platform:<LinkedIn\|Instagram> token:<token>` | Store an encrypted token for the calling Discord user      |
-| `/account show`                                                 | Show which platforms are connected, with masked tokens     |
-| `/account test`                                                 | Verify the stored tokens against LinkedIn and Instagram    |
-| `/account disconnect platform:<…>`                              | Remove a stored token                                      |
+| Command                                                                           | What it does                                             |
+| --------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `/post text:<caption> [image] [image2..4] [link] [link_title] [link_description]` | Create a private draft with images, a link, or text only |
+| `/account connect platform:<LinkedIn\|Instagram> token:<token>`                   | Store an encrypted token for the calling Discord user    |
+| `/account show`                                                                   | Show which platforms are connected, with masked tokens   |
+| `/account test`                                                                   | Verify the stored tokens against LinkedIn and Instagram  |
+| `/account disconnect platform:<…>`                                                | Remove a stored token                                    |
 
-**Draft controls.** **Edit** opens a modal with one caption field per connected platform (prefilled with the `/post` text) and a file-upload field that replaces the images. **Alt text** opens a modal with one field per image. **Publish** posts to the platforms marked ✅; **Cancel** closes the draft. Captions can be up to 2,200 characters and alt text up to 300 per image. A post can have up to four images, each up to 8 MB (JPEG, PNG or WebP). Leaving the upload empty keeps the current images; replacing images clears their alt text.
+**Draft controls.** **Edit** opens a modal with one caption field per available platform (prefilled with the `/post` text) and a file-upload field that replaces the images. **Alt text** opens a modal with one field per image. **Link** opens a modal with the URL, title, and description for a LinkedIn link card; clearing the URL removes it. **Publish** posts to the platforms marked ✅; **Cancel** closes the draft. Captions can be up to 2,200 characters and alt text up to 300 per image. A post can have up to four images, each up to 8 MB (JPEG, PNG or WebP), or one link, but not both. Text-only and link drafts go to LinkedIn only because Instagram requires at least one image. Leaving the upload empty keeps the current images; replacing images clears their alt text.
 
 ## Architecture
 
 A [single Cloudflare Worker](apps/bot/src/worker.ts) verifies Discord's signed HTTP interactions and dispatches them with dfx and Effect. There is no persistent Discord gateway connection.
 
 - **Request boundary.** The Worker checks the Ed25519 signature, rejects timestamps older than five minutes, caps the body at 1 MiB, and reads it with a two-second timeout. Invalid signatures get 401; everything else gets 400.
-- [DraftState](apps/bot/src/draft-state.ts) is a Durable Object per Discord message. It claims Publish or Cancel atomically so a double click cannot post twice, stores the final result, and clears itself after 24 hours. The preview message itself carries the image URLs, one caption per platform, and each image's alt text in embeds (captions first, then one embed per image); the Durable Object only stores publish state.
+- [DraftState](apps/bot/src/draft-state.ts) is a Durable Object per Discord message. It claims Publish or Cancel atomically so a double click cannot post twice, stores the final result, and clears itself after 24 hours. The preview message itself carries the image URLs, one caption per platform, each image's alt text, and any link card in embeds (captions first, then one embed per image); the Durable Object only stores publish state.
 - [AccountStore](apps/bot/src/account-store.ts) is a Durable Object per Discord user. It stores AES-GCM-encrypted credentials in transactional storage, binds the ciphertext to the object ID, and uses revision compare-and-swap so concurrent updates cannot overwrite each other. Workers KV is read-only migration input for older accounts.
-- [`packages/core`](packages/core) defines the platform-agnostic publishing contract: `Post` (caption and images, each with optional alt text), `Account`, `PublisherService`, `PublishError`, and `publishAll`. LinkedIn uses `media` for one image and `multiImage` for several; Instagram uses a single media container or a carousel. [`packages/linkedin`](packages/linkedin) and [`packages/instagram`](packages/instagram) implement the service and report outcomes independently.
+- [`packages/core`](packages/core) defines the platform-agnostic publishing contract: `Post` (caption, images each with optional alt text, and an optional link preview), `Account`, `PublisherService`, `PublishError`, and `publishAll`. LinkedIn uses `media` for one image, `multiImage` for several, `article` for a link, and omits `content` for text-only posts; Instagram uses a single media container or a carousel and requires an image. [`packages/linkedin`](packages/linkedin) and [`packages/instagram`](packages/instagram) implement the service and report outcomes independently.
 - [`packages/storage`](packages/storage) prepares images and owns R2 I/O. Only drafts that include Instagram get temporary public R2 URLs (one per image), because Instagram fetches images by URL; the objects are deleted after publishing, and a one-day lifecycle rule catches leftovers.
 - [`apps/bot/src/download.ts`](apps/bot/src/download.ts) accepts only Discord CDN attachment URLs, follows Discord's own redirects, and re-checks the final hostname before reading the bytes.
 
@@ -186,6 +186,7 @@ The bot stores the token you connect and does not refresh it on its own. `/accou
 - Account tokens are encrypted with AES-GCM in a per-user Durable Object and never displayed back in Discord.
 - Only the draft owner can toggle, edit, or publish. The Durable Object claim decides publishing, not the presence of buttons.
 - Downloads are restricted to Discord CDN hosts; redirects are followed only to those hosts, and every image is type- and size-limited before conversion.
+- Link previews accept only absolute http(s) URLs without embedded credentials; the bot never fetches the linked page.
 - Provider failures become safe messages; tokens, signed URLs, and provider payloads are not echoed to Discord.
 
 ## License
