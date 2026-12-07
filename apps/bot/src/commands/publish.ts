@@ -4,7 +4,14 @@ import { DiscordREST, type Discord, Ix } from "dfx"
 import { describeResult, publishAll, type Post, type Publisher } from "@cm/core"
 import { hostImage, prepareImage } from "@cm/storage"
 import { connectedPlatforms, loadAccount } from "../accounts.ts"
-import { activeDraft, draftState, inactiveDraft, readDraft, selectionOf } from "../draft.ts"
+import {
+  activeDraft,
+  availablePlatforms,
+  draftState,
+  inactiveDraft,
+  readDraft,
+  selectionOf,
+} from "../draft.ts"
 import { download } from "../download.ts"
 import { Background, Env } from "../env.ts"
 import { makePublishers } from "../publishers.ts"
@@ -23,13 +30,19 @@ export const publish = Ix.messageComponent(
     const platforms = connectedPlatforms(account)
     if (platforms.length === 0)
       return say("Connect an account first: `/account connect platform:LinkedIn token:…`.")
-    // Drafts created before the platform toggles have a plain `publish` button.
-    const selection =
-      interaction.data.custom_id === "publish" ? platforms : selectionOf(interaction.data.custom_id)
-    const chosen = platforms.filter((p) => selection.includes(p))
-    if (chosen.length === 0) return say("Pick at least one platform first.")
     const draft = readDraft(interaction.message.embeds, platforms)
     if (!draft) return say("This draft is incomplete. Run /post again.")
+    // Instagram needs an image; text-only and link drafts can only target LinkedIn.
+    const available = availablePlatforms(platforms, draft.images.length)
+    if (available.length === 0)
+      return say(
+        "This draft has no images, so it can only go to LinkedIn. Connect LinkedIn or run /post again.",
+      )
+    // Drafts created before the platform toggles have a plain `publish` button.
+    const selection =
+      interaction.data.custom_id === "publish" ? available : selectionOf(interaction.data.custom_id)
+    const chosen = available.filter((p) => selection.includes(p))
+    if (chosen.length === 0) return say("Pick at least one platform first.")
     const claimed = yield* draftState(env.DRAFTS, access.id, (stub) =>
       stub.claim("publishing", access.expiresAt),
     )
@@ -102,6 +115,7 @@ export const publish = Ix.messageComponent(
         const results = yield* publishAll(targeted, {
           text: draft.linkedinText || draft.instagramText,
           images,
+          ...(draft.link ? { link: draft.link } : {}),
         })
         return describeResult(targeted, results)
       }).pipe(

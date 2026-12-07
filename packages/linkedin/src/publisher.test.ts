@@ -2,7 +2,7 @@ import { Effect, Redacted } from "effect"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
-import type { Image } from "@cm/core"
+import type { Image, Post } from "@cm/core"
 import { expect, it } from "vitest"
 import { escapeLittleText } from "./escape.ts"
 import { LinkedIn } from "./publisher.ts"
@@ -20,24 +20,21 @@ const TOKEN = "secret-linkedin-token"
 
 const DEFAULT_IMAGES: ReadonlyArray<Image> = [{ bytes: new Uint8Array([1]), url: undefined }]
 
-const publishWith = (images: ReadonlyArray<Image> = DEFAULT_IMAGES) =>
+const publishPost = (post: Post) =>
   Effect.gen(function* () {
     const linkedin = yield* LinkedIn
 
-    return yield* linkedin.publish({
-      text: "hello_world",
-      images,
-    })
+    return yield* linkedin.publish(post)
   }).pipe(
     Effect.provide(LinkedIn.layer({ accessToken: Redacted.make(TOKEN), apiVersion: "202611" })),
   )
 
-const publish = publishWith()
+const publish = publishPost({ text: "hello_world", images: DEFAULT_IMAGES })
 
 const run = (
   uploadUrl = UPLOAD_URL,
   postId = "urn:li:share:99",
-  images: ReadonlyArray<Image> = DEFAULT_IMAGES,
+  post: Post = { text: "hello_world", images: DEFAULT_IMAGES },
 ) => {
   const calls: Array<{ method: string; url: string; body: string | undefined }> = []
   let uploads = 0
@@ -71,7 +68,7 @@ const run = (
 
   return {
     calls,
-    program: publishWith(images).pipe(Effect.provideService(HttpClient.HttpClient, fake)),
+    program: publishPost(post).pipe(Effect.provideService(HttpClient.HttpClient, fake)),
   }
 }
 
@@ -93,18 +90,22 @@ it("uploads bytes without a hosted image, then creates the post", async () => {
 })
 
 it("includes alt text in the post body", async () => {
-  const { calls, program } = run(UPLOAD_URL, "urn:li:share:99", [
-    { bytes: new Uint8Array([1]), url: undefined, altText: "A cat on a desk" },
-  ])
+  const { calls, program } = run(UPLOAD_URL, "urn:li:share:99", {
+    text: "hello_world",
+    images: [{ bytes: new Uint8Array([1]), url: undefined, altText: "A cat on a desk" }],
+  })
   await Effect.runPromise(program)
   expect(calls[3]!.body).toContain('"altText":"A cat on a desk"')
 })
 
 it("uploads every image and gives each one its own alt text", async () => {
-  const { calls, program } = run(UPLOAD_URL, "urn:li:share:99", [
-    { bytes: new Uint8Array([1]), url: undefined, altText: "First image" },
-    { bytes: new Uint8Array([2]), url: undefined, altText: "Second image" },
-  ])
+  const { calls, program } = run(UPLOAD_URL, "urn:li:share:99", {
+    text: "hello_world",
+    images: [
+      { bytes: new Uint8Array([1]), url: undefined, altText: "First image" },
+      { bytes: new Uint8Array([2]), url: undefined, altText: "Second image" },
+    ],
+  })
   await Effect.runPromise(program)
 
   const post = calls.find((call) => call.url.endsWith("/rest/posts"))
@@ -115,6 +116,93 @@ it("uploads every image and gives each one its own alt text", async () => {
   expect(post?.body).toContain("urn:li:image:2")
   expect(post?.body).toContain('"altText":"First image"')
   expect(post?.body).toContain('"altText":"Second image"')
+})
+
+it("creates a text-only post without uploading media", async () => {
+  const { calls, program } = run(UPLOAD_URL, "urn:li:share:99", {
+    text: "Just text",
+    images: [],
+  })
+  const result = await Effect.runPromise(program)
+  expect(result.url).toBe("https://www.linkedin.com/feed/update/urn:li:share:99")
+  expect(calls.map((c) => c.method + " " + new URL(c.url).pathname)).toEqual([
+    "GET /v2/userinfo",
+    "POST /rest/posts",
+  ])
+  expect(calls[1]!.body).toContain('"commentary":"Just text"')
+  expect(calls[1]!.body).not.toContain('"content"')
+})
+
+it("creates an article post from a link preview", async () => {
+  const { calls, program } = run(UPLOAD_URL, "urn:li:share:99", {
+    text: "Read this",
+    images: [],
+    link: {
+      url: "https://example.com/article",
+      title: "An article",
+      description: "A summary",
+    },
+  })
+  await Effect.runPromise(program)
+  expect(calls.map((c) => c.method + " " + new URL(c.url).pathname)).toEqual([
+    "GET /v2/userinfo",
+    "POST /rest/posts",
+  ])
+  const post = calls[1]!.body!
+  expect(post).toContain('"article"')
+  expect(post).toContain('"source":"https://example.com/article"')
+  expect(post).toContain('"title":"An article"')
+  expect(post).toContain('"description":"A summary"')
+  expect(post).not.toContain('"media"')
+})
+
+it("omits an empty article description", async () => {
+  const { calls, program } = run(UPLOAD_URL, "urn:li:share:99", {
+    text: "No description",
+    images: [],
+    link: { url: "https://example.com/article", title: "An article", description: "" },
+  })
+  await Effect.runPromise(program)
+  expect(calls[1]!.body).not.toContain('"description"')
+})
+
+it("rejects a link combined with images before calling LinkedIn", async () => {
+  const { calls, program } = run(UPLOAD_URL, "urn:li:share:99", {
+    text: "Both",
+    images: DEFAULT_IMAGES,
+    link: { url: "https://example.com/article", title: "An article" },
+  })
+  const failure = await Effect.runPromise(Effect.flip(program))
+  expect(failure).toMatchObject({
+    reason: "rejected",
+    message: "A LinkedIn post cannot include both a link and images",
+  })
+  expect(calls).toHaveLength(0)
+})
+
+it("rejects an invalid link before calling LinkedIn", async () => {
+  const { calls, program } = run(UPLOAD_URL, "urn:li:share:99", {
+    text: "Bad link",
+    images: [],
+    link: { url: "javascript:alert(1)", title: "Bad" },
+  })
+  const failure = await Effect.runPromise(Effect.flip(program))
+  expect(failure).toMatchObject({ reason: "rejected", message: "The link must be an http(s) URL" })
+  expect(calls).toHaveLength(0)
+})
+
+it("rejects an empty article title before calling LinkedIn", async () => {
+  const { calls, program } = run(UPLOAD_URL, "urn:li:share:99", {
+    text: "No title",
+    images: [],
+    link: { url: "https://example.com/article", title: "  " },
+  })
+  const failure = await Effect.runPromise(Effect.flip(program))
+  expect(failure).toMatchObject({
+    reason: "rejected",
+    message: "The link title must be between 1 and 399 characters",
+  })
+  expect(calls).toHaveLength(0)
 })
 
 it.each([

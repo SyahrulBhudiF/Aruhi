@@ -53,7 +53,7 @@ const request = async (data: object, timestamp = Math.floor(Date.now() / 1000)) 
   })
 }
 
-const fixture = () => {
+const fixture = (account: Record<string, string> = { linkedin: "fixture-linkedin-token" }) => {
   let status: "publishing" | "cancelled" | undefined
   let result: string | undefined
   const claim = vi.fn(async (action: "publishing" | "cancelled") => {
@@ -61,7 +61,7 @@ const fixture = () => {
     status = action
     return { claimed: true, result: undefined }
   })
-  const readAccount = vi.fn(async () => ({ linkedin: "fixture-linkedin-token" }))
+  const readAccount = vi.fn(async () => account)
   const wait: Promise<unknown>[] = []
   const env = {
     DISCORD_APPLICATION_ID: "1234",
@@ -82,6 +82,26 @@ const fixture = () => {
     waitUntil: (effect: Promise<unknown>) => wait.push(effect),
   } as unknown as ExecutionContext
   return { send: (r: Request) => workerFetch(r, env, ctx), wait, claim, readAccount }
+}
+
+const stubLinkedIn = () => {
+  const calls: Array<{ method: string; url: string; body: string | undefined }> = []
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const incoming = input instanceof Request ? input : new Request(input, init)
+    const body =
+      incoming.method === "POST" || incoming.method === "PATCH"
+        ? await incoming.clone().text()
+        : undefined
+    calls.push({ method: incoming.method, url: incoming.url, body })
+    if (incoming.url.endsWith("/v2/userinfo")) return Response.json({ sub: "abc" })
+    if (incoming.url.endsWith("/rest/posts"))
+      return new Response(null, {
+        status: 201,
+        headers: { "x-restli-id": "urn:li:share:99" },
+      })
+    return Response.json({})
+  })
+  return calls
 }
 
 const component = (
@@ -261,6 +281,309 @@ it("creates a draft with every attached image", async () => {
   })
 })
 
+it("creates a text-only draft without images", async () => {
+  const { send } = fixture()
+  const interaction = {
+    id: snowflake(),
+    application_id: "1234",
+    type: 2,
+    token: "fixture-interaction-token",
+    data: {
+      id: "post-command",
+      name: "post",
+      type: 1,
+      options: [{ name: "text", type: 3, value: "Text only" }],
+    },
+    user: { id: owner },
+  }
+
+  const response = await send(await request(interaction))
+  const body = (await response.json()) as InteractionBody
+  expect(body).toMatchObject({ type: 4, data: { flags: 64 } })
+  expect(body.data.embeds).toHaveLength(1)
+  expect(body.data.embeds[0]).toMatchObject({
+    title: "LinkedIn caption",
+    description: "Text only",
+    footer: { text: "Draft for LinkedIn — nothing is posted yet" },
+  })
+  expect(body.data.components[0]?.components).toMatchObject([
+    { custom_id: "edit:linkedin" },
+    { custom_id: "link:linkedin" },
+    { custom_id: "publish:linkedin" },
+    { custom_id: "cancel" },
+  ])
+})
+
+it("creates a link draft with an editable preview", async () => {
+  const { send } = fixture()
+  const interaction = {
+    id: snowflake(),
+    application_id: "1234",
+    type: 2,
+    token: "fixture-interaction-token",
+    data: {
+      id: "post-command",
+      name: "post",
+      type: 1,
+      options: [
+        { name: "text", type: 3, value: "Read this" },
+        { name: "link", type: 3, value: "https://example.com/article" },
+        { name: "link_title", type: 3, value: "An article" },
+        { name: "link_description", type: 3, value: "A summary" },
+      ],
+    },
+    user: { id: owner },
+  }
+
+  const response = await send(await request(interaction))
+  const body = (await response.json()) as InteractionBody
+  expect(body.data.embeds).toHaveLength(1)
+  expect(body.data.embeds[0]).toMatchObject({
+    title: "LinkedIn caption",
+    description: "Read this",
+    fields: [
+      { name: "Link", value: "https://example.com/article" },
+      { name: "Link title", value: "An article" },
+      { name: "Link description", value: "A summary" },
+    ],
+  })
+  expect(body.data.components[0]?.components).toMatchObject([
+    { custom_id: "edit:linkedin" },
+    { custom_id: "link:linkedin" },
+    { custom_id: "publish:linkedin" },
+    { custom_id: "cancel" },
+  ])
+})
+
+it("rejects a link combined with an attachment", async () => {
+  const { send } = fixture()
+  const interaction = {
+    id: snowflake(),
+    application_id: "1234",
+    type: 2,
+    token: "fixture-interaction-token",
+    data: {
+      id: "post-command",
+      name: "post",
+      type: 1,
+      options: [
+        { name: "text", type: 3, value: "Both" },
+        { name: "link", type: 3, value: "https://example.com/article" },
+        { name: "image", type: 11, value: "att1" },
+      ],
+      resolved: {
+        attachments: {
+          att1: {
+            id: "att1",
+            url: "https://cdn.discordapp.com/attachments/1/2/one.png",
+            content_type: "image/png",
+            size: 100,
+          },
+        },
+      },
+    },
+    user: { id: owner },
+  }
+
+  const response = await send(await request(interaction))
+  expect(await response.json()).toMatchObject({
+    type: 4,
+    data: { content: "Use either images or a link, not both." },
+  })
+})
+
+it("rejects a text-only draft when only Instagram is connected", async () => {
+  const { send } = fixture({ instagram: "fixture-instagram-token" })
+  const interaction = {
+    id: snowflake(),
+    application_id: "1234",
+    type: 2,
+    token: "fixture-interaction-token",
+    data: {
+      id: "post-command",
+      name: "post",
+      type: 1,
+      options: [{ name: "text", type: 3, value: "Text only" }],
+    },
+    user: { id: owner },
+  }
+
+  const response = await send(await request(interaction))
+  expect(await response.json()).toMatchObject({
+    type: 4,
+    data: {
+      content:
+        "Instagram requires at least one image. Connect LinkedIn to publish text-only posts.",
+    },
+  })
+})
+
+it("opens the link editor with the current preview", async () => {
+  const { send } = fixture()
+  const interaction = {
+    id: snowflake(),
+    application_id: "1234",
+    type: 3,
+    token: "fixture-interaction-token",
+    data: { custom_id: "link:linkedin", component_type: 2 },
+    user: { id: owner },
+    message: {
+      id: snowflake(),
+      interaction_metadata: { user: { id: owner } },
+      embeds: [
+        {
+          title: "LinkedIn caption",
+          description: "Read this",
+          fields: [
+            { name: "Link", value: "https://example.com/article" },
+            { name: "Link title", value: "An article" },
+            { name: "Link description", value: "A summary" },
+          ],
+        },
+      ],
+    },
+  }
+
+  const response = await send(await request(interaction))
+  const body = (await response.json()) as InteractionBody
+  expect(body).toMatchObject({
+    type: 9,
+    data: { custom_id: "link:linkedin", title: "Link preview" },
+  })
+  expect(body.data.components).toHaveLength(3)
+  expect(body.data.components[0]).toMatchObject({
+    type: 18,
+    label: "Link URL",
+    component: { type: 4, custom_id: "link_url", value: "https://example.com/article" },
+  })
+  expect(body.data.components[1]).toMatchObject({
+    type: 18,
+    label: "Title",
+    component: { type: 4, custom_id: "link_title", value: "An article" },
+  })
+  expect(body.data.components[2]).toMatchObject({
+    type: 18,
+    label: "Description",
+    component: { type: 4, custom_id: "link_description", value: "A summary" },
+  })
+})
+
+it("saves a changed link preview and can clear it", async () => {
+  const { send } = fixture()
+  const message = {
+    id: snowflake(),
+    interaction_metadata: { user: { id: owner } },
+    embeds: [
+      {
+        title: "LinkedIn caption",
+        description: "Read this",
+        fields: [
+          { name: "Link", value: "https://example.com/article" },
+          { name: "Link title", value: "An article" },
+          { name: "Link description", value: "A summary" },
+        ],
+      },
+    ],
+  }
+  const submit = (url: string) => ({
+    id: snowflake(),
+    application_id: "1234",
+    type: 5,
+    token: "fixture-interaction-token",
+    data: {
+      custom_id: "link:linkedin",
+      components: [
+        { type: 18, component: { type: 4, custom_id: "link_url", value: url } },
+        { type: 18, component: { type: 4, custom_id: "link_title", value: "New title" } },
+        { type: 18, component: { type: 4, custom_id: "link_description", value: "" } },
+      ],
+    },
+    user: { id: owner },
+    message,
+  })
+
+  const changed = (await (
+    await send(await request(submit("https://example.org/post")))
+  ).json()) as InteractionBody
+  expect(changed).toMatchObject({ type: 7 })
+  expect(changed.data.embeds[0]).toMatchObject({
+    title: "LinkedIn caption",
+    fields: [
+      { name: "Link", value: "https://example.org/post" },
+      { name: "Link title", value: "New title" },
+      { name: "Link description", value: "Read this" },
+    ],
+  })
+
+  const cleared = (await (await send(await request(submit("")))).json()) as InteractionBody
+  expect(cleared).toMatchObject({ type: 7 })
+  expect(cleared.data.embeds[0]?.fields).toBeUndefined()
+})
+
+it("publishes a text-only draft to LinkedIn", async () => {
+  const { send, wait } = fixture()
+  const calls = stubLinkedIn()
+  const interaction = {
+    id: snowflake(),
+    application_id: "1234",
+    type: 3,
+    token: "fixture-interaction-token",
+    data: { custom_id: "publish:linkedin", component_type: 2 },
+    user: { id: owner },
+    message: {
+      id: snowflake(),
+      interaction_metadata: { user: { id: owner } },
+      embeds: [{ title: "LinkedIn caption", description: "Text only" }],
+    },
+  }
+
+  const response = await send(await request(interaction))
+  expect(await response.json()).toMatchObject({ type: 7, data: { content: "⏳ Publishing…" } })
+  await Promise.all(wait)
+  const post = calls.find((call) => call.url.endsWith("/rest/posts"))
+  expect(post?.body).toContain('"commentary":"Text only"')
+  expect(post?.body).not.toContain('"content"')
+  const edit = calls.find((call) => call.method === "PATCH")
+  expect(edit?.body).toContain("urn:li:share:99")
+})
+
+it("publishes a link draft with an article card", async () => {
+  const { send, wait } = fixture()
+  const calls = stubLinkedIn()
+  const interaction = {
+    id: snowflake(),
+    application_id: "1234",
+    type: 3,
+    token: "fixture-interaction-token",
+    data: { custom_id: "publish:linkedin", component_type: 2 },
+    user: { id: owner },
+    message: {
+      id: snowflake(),
+      interaction_metadata: { user: { id: owner } },
+      embeds: [
+        {
+          title: "LinkedIn caption",
+          description: "Read this",
+          fields: [
+            { name: "Link", value: "https://example.com/article" },
+            { name: "Link title", value: "An article" },
+            { name: "Link description", value: "A summary" },
+          ],
+        },
+      ],
+    },
+  }
+
+  const response = await send(await request(interaction))
+  expect(await response.json()).toMatchObject({ type: 7 })
+  await Promise.all(wait)
+  const post = calls.find((call) => call.url.endsWith("/rest/posts"))
+  expect(post?.body).toContain('"article"')
+  expect(post?.body).toContain('"source":"https://example.com/article"')
+  expect(post?.body).toContain('"title":"An article"')
+  expect(post?.body).toContain('"description":"A summary"')
+})
+
 it("opens the editor with caption and image replacement fields", async () => {
   const { send } = fixture()
   const response = await send(await request(component("edit:linkedin")))
@@ -277,6 +600,37 @@ it("opens the editor with caption and image replacement fields", async () => {
   })
   expect(body.data.components[1]).toMatchObject({
     type: 18,
+    component: { type: 19, custom_id: "images", min_values: 0, max_values: 4 },
+  })
+})
+
+it("offers to add images to a text-only draft", async () => {
+  const { send } = fixture()
+  const interaction = {
+    id: snowflake(),
+    application_id: "1234",
+    type: 3,
+    token: "fixture-interaction-token",
+    data: { custom_id: "edit:linkedin", component_type: 2 },
+    user: { id: owner },
+    message: {
+      id: snowflake(),
+      interaction_metadata: { user: { id: owner } },
+      embeds: [{ title: "LinkedIn caption", description: "Text only" }],
+    },
+  }
+
+  const response = await send(await request(interaction))
+  const body = (await response.json()) as InteractionBody
+  expect(body).toMatchObject({
+    type: 9,
+    data: { custom_id: "edit:linkedin", title: "Edit draft" },
+  })
+  expect(body.data.components).toHaveLength(2)
+  expect(body.data.components[1]).toMatchObject({
+    type: 18,
+    label: "Add images (optional)",
+    description: "Up to 4 JPEG, PNG or WebP files. Adding images makes Instagram available.",
     component: { type: 19, custom_id: "images", min_values: 0, max_values: 4 },
   })
 })
@@ -341,6 +695,115 @@ it("replaces the draft images with files uploaded in the editor", async () => {
     title: "Image 2",
     image: { url: "https://cdn.discordapp.com/attachments/3/4/new-two.webp" },
   })
+})
+
+it("keeps the link preview when the caption changes", async () => {
+  const { send } = fixture()
+  const interaction = {
+    id: snowflake(),
+    application_id: "1234",
+    type: 5,
+    token: "fixture-interaction-token",
+    data: {
+      custom_id: "edit:linkedin",
+      components: [
+        {
+          type: 18,
+          component: { type: 4, custom_id: "caption_linkedin", value: "New caption" },
+        },
+        { type: 18, component: { type: 19, custom_id: "images", values: [] } },
+      ],
+    },
+    user: { id: owner },
+    message: {
+      id: snowflake(),
+      interaction_metadata: { user: { id: owner } },
+      embeds: [
+        {
+          title: "LinkedIn caption",
+          description: "Old caption",
+          fields: [
+            { name: "Link", value: "https://example.com/article" },
+            { name: "Link title", value: "An article" },
+            { name: "Link description", value: "A summary" },
+          ],
+        },
+      ],
+    },
+  }
+
+  const response = await send(await request(interaction))
+  const body = (await response.json()) as InteractionBody
+  expect(body).toMatchObject({ type: 7 })
+  expect(body.data.embeds[0]).toMatchObject({
+    description: "New caption",
+    fields: [
+      { name: "Link", value: "https://example.com/article" },
+      { name: "Link title", value: "An article" },
+      { name: "Link description", value: "A summary" },
+    ],
+  })
+  expect(body.data.components[0]?.components).toMatchObject([
+    { custom_id: "edit:linkedin" },
+    { custom_id: "link:linkedin" },
+    { custom_id: "publish:linkedin" },
+    { custom_id: "cancel" },
+  ])
+})
+
+it("rejects adding images to a link draft", async () => {
+  const f = fixture()
+  const interaction = {
+    id: snowflake(),
+    application_id: "1234",
+    type: 5,
+    token: "fixture-interaction-token",
+    data: {
+      custom_id: "edit:linkedin",
+      components: [
+        {
+          type: 18,
+          component: { type: 4, custom_id: "caption_linkedin", value: "New caption" },
+        },
+        { type: 18, component: { type: 19, custom_id: "images", values: ["att1"] } },
+      ],
+      resolved: {
+        attachments: {
+          att1: {
+            id: "att1",
+            url: "https://cdn.discordapp.com/attachments/3/4/new-one.png",
+            content_type: "image/png",
+            size: 100,
+          },
+        },
+      },
+    },
+    user: { id: owner },
+    message: {
+      id: snowflake(),
+      interaction_metadata: { user: { id: owner } },
+      embeds: [
+        {
+          title: "LinkedIn caption",
+          description: "Old caption",
+          fields: [
+            { name: "Link", value: "https://example.com/article" },
+            { name: "Link title", value: "An article" },
+          ],
+        },
+      ],
+    },
+  }
+
+  const response = await f.send(await request(interaction))
+  expect(await response.json()).toMatchObject({
+    type: 4,
+    data: {
+      content: "A link post cannot include images. Clear the link with the Link button first.",
+    },
+  })
+  expect(f.claim).not.toHaveBeenCalled()
+  expect(f.wait).toHaveLength(0)
 })
 
 it("opens the per-image alt-text editor", async () => {

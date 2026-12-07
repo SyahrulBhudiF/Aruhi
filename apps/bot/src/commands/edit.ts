@@ -4,6 +4,7 @@ import { IMAGE_TYPES, MAX_IMAGE_BYTES } from "@cm/storage"
 import { connectedPlatforms, loadAccount } from "../accounts.ts"
 import {
   activeDraft,
+  availablePlatforms,
   draftComponents,
   draftEmbeds,
   draftState,
@@ -50,18 +51,25 @@ export const edit = Ix.messageComponent(
 
     const content = readDraft(interaction.message.embeds, platforms)
     if (!content) return say("This draft is incomplete. Run /post again.")
-    const selected = platforms.filter((p) => selectionOf(interaction.data.custom_id).includes(p))
+    const available = availablePlatforms(platforms, content.images.length)
+    const selected = available.filter((p) => selectionOf(interaction.data.custom_id).includes(p))
 
     const components: Array<Discord.LabelComponentForModalRequest> = []
-    if (platforms.includes("linkedin"))
+    if (available.includes("linkedin"))
       components.push(captionInput("caption_linkedin", "LinkedIn caption", content.linkedinText))
-    if (platforms.includes("instagram"))
+    if (available.includes("instagram"))
       components.push(captionInput("caption_instagram", "Instagram caption", content.instagramText))
     const count = content.images.length
+    const imageDescription =
+      count > 0
+        ? `Current: ${count} image${count === 1 ? "" : "s"}. Up to ${MAX_IMAGES} JPEG, PNG or WebP files. Replacing them clears alt text.`
+        : content.link
+          ? "Clear the link with the Link button before adding images."
+          : `Up to ${MAX_IMAGES} JPEG, PNG or WebP files. Adding images makes Instagram available.`
     components.push({
       type: 18,
-      label: "Replace images (optional)",
-      description: `Current: ${count} image${count === 1 ? "" : "s"}. Up to ${MAX_IMAGES} JPEG, PNG or WebP files. Replacing them clears alt text.`,
+      label: count === 0 ? "Add images (optional)" : "Replace images (optional)",
+      description: imageDescription,
       component: {
         type: 19,
         custom_id: "images",
@@ -103,17 +111,17 @@ export const editSubmit = Ix.modalSubmit(
 
     const content = readDraft(interaction.message?.embeds, platforms)
     if (!content) return say("This draft is incomplete. Run /post again.")
+    const availableBefore = availablePlatforms(platforms, content.images.length)
 
     const submission = decodeSubmission(interaction.data)
     if (submission._tag === "None") return say("Could not read the editor submission.")
-    const linkedinText = platforms.includes("linkedin")
+    const linkedinText = availableBefore.includes("linkedin")
       ? (modalValue(submission.value, "caption_linkedin") ?? content.linkedinText)
       : content.linkedinText
-    const instagramText = platforms.includes("instagram")
+    const instagramText = availableBefore.includes("instagram")
       ? (modalValue(submission.value, "caption_instagram") ?? content.instagramText)
       : content.instagramText
     if (!linkedinText && !instagramText) return say("Add a caption before saving.")
-    const selected = platforms.filter((p) => selectionOf(interaction.data.custom_id).includes(p))
 
     const attachments = modalAttachments(submission.value)
     const uploaded = modalUpload(submission.value, "images").flatMap((id) => {
@@ -121,6 +129,8 @@ export const editSubmit = Ix.modalSubmit(
 
       return file ? [file] : []
     })
+    if (uploaded.length > 0 && content.link)
+      return say("A link post cannot include images. Clear the link with the Link button first.")
     if (uploaded.length > MAX_IMAGES) return say(`Attach at most ${MAX_IMAGES} images.`)
     for (const file of uploaded) {
       if (!file.content_type || !IMAGE_TYPES.includes(file.content_type))
@@ -131,16 +141,19 @@ export const editSubmit = Ix.modalSubmit(
       uploaded.length > 0
         ? uploaded.map((file) => ({ url: file.url, altText: undefined }))
         : content.images
+    const available = availablePlatforms(platforms, images.length)
+    const selected = available.filter((p) => selectionOf(interaction.data.custom_id).includes(p))
 
     return {
       type: UPDATE_MESSAGE,
       data: {
-        embeds: draftEmbeds(platforms, selected, {
+        embeds: draftEmbeds(available, selected, {
           linkedinText,
           instagramText,
           images,
+          ...(content.link ? { link: content.link } : {}),
         }),
-        components: draftComponents(platforms, selected),
+        components: draftComponents(available, selected, images.length),
       },
     } as const
   }),

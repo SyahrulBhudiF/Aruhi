@@ -3,6 +3,7 @@ import { type Discord, Ix } from "dfx"
 import { connectedPlatforms, loadAccount } from "../accounts.ts"
 import {
   activeDraft,
+  availablePlatforms,
   draftComponents,
   draftEmbeds,
   draftState,
@@ -31,19 +32,26 @@ export const toggle = Ix.messageComponent(
       return say("Connect an account first: `/account connect platform:LinkedIn token:…`.")
     const content = readDraft(interaction.message.embeds, platforms)
     if (!content) return say("This draft is incomplete. Run /post again.")
+    const available = availablePlatforms(platforms, content.images.length)
+    if (!available.includes(platform))
+      return say(
+        platform === "instagram"
+          ? "Instagram requires at least one image."
+          : "That platform is not available for this draft.",
+      )
     const state = yield* draftState(env.DRAFTS, draft.id, (stub) => stub.isClosed())
     if (Result.isFailure(state)) return say("Could not update the draft. Try again shortly.")
     if (state.success) return say("This draft is already closed.")
     const selected = new Set(selectionOf(interaction.data.custom_id))
     if (selected.has(platform)) selected.delete(platform)
     else selected.add(platform)
-    const chosen = platforms.filter((p) => selected.has(p))
+    const chosen = available.filter((p) => selected.has(p))
 
     return {
       type: UPDATE_MESSAGE,
       data: {
-        embeds: draftEmbeds(platforms, chosen, content),
-        components: draftComponents(platforms, chosen),
+        embeds: draftEmbeds(available, chosen, content),
+        components: draftComponents(available, chosen, content.images.length),
       },
     } as const
   }),

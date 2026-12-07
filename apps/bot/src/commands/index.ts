@@ -3,6 +3,7 @@ import { account } from "./account.ts"
 import { alt, altSubmit } from "./alt.ts"
 import { cancel } from "./cancel.ts"
 import { edit, editSubmit } from "./edit.ts"
+import { link, linkSubmit } from "./link.ts"
 import { post } from "./post.ts"
 import { publish } from "./publish.ts"
 import { toggle } from "./toggle.ts"
@@ -17,3 +18,5 @@ export const interactions = Ix.builder
   .add(editSubmit)
   .add(alt)
   .add(altSubmit)
+  .add(link)
+  .add(linkSubmit)

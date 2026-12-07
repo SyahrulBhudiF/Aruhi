@@ -18,6 +18,13 @@ export interface LinkedInConfig {
 
 const API = "https://api.linkedin.com"
 const PostUrn = Schema.String.check(Schema.isPattern(/^urn:li:(?:share|ugcPost):[0-9]+$/))
+const ArticleUrl = Schema.URLFromString.check(
+  Schema.makeFilter(
+    (url) =>
+      (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password,
+  ),
+)
+const decodeArticleUrl = Schema.decodeUnknownOption(ArticleUrl)
 
 const UserInfo = Schema.Struct({
   sub: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]+$/)),
@@ -86,11 +93,23 @@ export class LinkedIn extends Context.Service<LinkedIn, PublisherService>()(
         })
 
         const publish = Effect.fn("LinkedIn.publish")(function* (post: Post) {
-          if (post.images.length === 0)
+          if (post.link && post.images.length > 0)
             return yield* new PublishError({
               platform: "linkedin",
               reason: "rejected",
-              message: "At least one image is required",
+              message: "A LinkedIn post cannot include both a link and images",
+            })
+          if (post.link && decodeArticleUrl(post.link.url)._tag === "None")
+            return yield* new PublishError({
+              platform: "linkedin",
+              reason: "rejected",
+              message: "The link must be an http(s) URL",
+            })
+          if (post.link && (!post.link.title.trim() || post.link.title.length >= 400))
+            return yield* new PublishError({
+              platform: "linkedin",
+              reason: "rejected",
+              message: "The link title must be between 1 and 399 characters",
             })
 
           // 1. Who am I? (needs the `openid profile` scopes)
@@ -117,17 +136,28 @@ export class LinkedIn extends Context.Service<LinkedIn, PublisherService>()(
               ...(image.altText ? { altText: image.altText } : {}),
             }
           })
-          const images = yield* Effect.forEach(post.images, upload, { concurrency: 4 })
+          const images: ReadonlyArray<{ readonly id: string; readonly altText?: string }> =
+            post.link ? [] : yield* Effect.forEach(post.images, upload, { concurrency: 4 })
 
-          // 3. Create the post. A single image uses `media`; two or more use `multiImage`.
+          // 3. Create the post. Text-only omits content; a link uses `article`; images use
+          // `media` for one and `multiImage` for several.
           const media = (image: (typeof images)[number]) => ({
             id: image.id,
             ...(image.altText ? { altText: image.altText } : {}),
           })
-          const content =
-            images.length === 1
+          const content = post.link
+            ? {
+                article: {
+                  source: post.link.url,
+                  title: post.link.title,
+                  ...(post.link.description ? { description: post.link.description } : {}),
+                },
+              }
+            : images.length === 1
               ? { media: media(images[0]!) }
-              : { multiImage: { images: images.map(media) } }
+              : images.length > 1
+                ? { multiImage: { images: images.map(media) } }
+                : undefined
           const headers = yield* http.headers(
             yield* bodyJson(rest(Req.post(`${API}/rest/posts`)), {
               author: owner,
@@ -138,7 +168,7 @@ export class LinkedIn extends Context.Service<LinkedIn, PublisherService>()(
                 targetEntities: [],
                 thirdPartyDistributionChannels: [],
               },
-              content,
+              ...(content ? { content } : {}),
               lifecycleState: "PUBLISHED",
               isReshareDisabledByAuthor: false,
             }),

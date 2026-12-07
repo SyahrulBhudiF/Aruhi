@@ -50,6 +50,7 @@ export const alt = Ix.messageComponent(
 
     const content = readDraft(interaction.message.embeds, platforms)
     if (!content) return say("This draft is incomplete. Run /post again.")
+    if (content.images.length === 0) return say("This draft has no images.")
     const selected = platforms.filter((p) => selectionOf(interaction.data.custom_id).includes(p))
 
     return {
@@ -84,6 +85,7 @@ export const altSubmit = Ix.modalSubmit(
 
     const content = readDraft(interaction.message?.embeds, platforms)
     if (!content) return say("This draft is incomplete. Run /post again.")
+    if (content.images.length === 0) return say("This draft has no images.")
 
     const submission = decodeSubmission(interaction.data)
     if (submission._tag === "None") return say("Could not read the alt-text submission.")
@@ -104,8 +106,9 @@ export const altSubmit = Ix.modalSubmit(
           linkedinText: content.linkedinText,
           instagramText: content.instagramText,
           images,
+          ...(content.link ? { link: content.link } : {}),
         }),
-        components: draftComponents(platforms, selected),
+        components: draftComponents(platforms, selected, images.length),
       },
     } as const
   }),

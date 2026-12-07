@@ -2,15 +2,26 @@ import { Effect, Option, Result } from "effect"
 import { Discord, Ix } from "dfx"
 import { connectedPlatforms, loadAccount } from "../accounts.ts"
 import { IMAGE_TYPES, MAX_IMAGE_BYTES } from "@cm/storage"
-import { draftComponents, draftEmbeds, MAX_CAPTION, MAX_IMAGES } from "../draft.ts"
+import {
+  availablePlatforms,
+  draftComponents,
+  draftEmbeds,
+  linkPreview,
+  MAX_CAPTION,
+  MAX_IMAGES,
+  MAX_LINK,
+  MAX_LINK_DESCRIPTION,
+  MAX_LINK_TITLE,
+  parseLinkUrl,
+} from "../draft.ts"
 import { Env } from "../env.ts"
-import { decodeAttachments } from "../modal.ts"
+import { decodeAttachments, type Attachment } from "../modal.ts"
 import { CHANNEL_MESSAGE, EPHEMERAL, say, userId } from "../responses.ts"
 
 export const post = Ix.global(
   {
     name: "post",
-    description: `Draft a post with up to ${MAX_IMAGES} images for LinkedIn and Instagram`,
+    description: `Draft a post with up to ${MAX_IMAGES} images, a link, or text only`,
     integration_types: [
       Discord.ApplicationIntegrationType.GUILD_INSTALL,
       Discord.ApplicationIntegrationType.USER_INSTALL,
@@ -29,10 +40,31 @@ export const post = Ix.global(
         max_length: MAX_CAPTION,
       },
       {
+        type: Discord.ApplicationCommandOptionType.STRING,
+        name: "link",
+        description: "A LinkedIn link preview instead of images",
+        required: false,
+        max_length: MAX_LINK,
+      },
+      {
+        type: Discord.ApplicationCommandOptionType.STRING,
+        name: "link_title",
+        description: "Headline for the link preview (defaults to the site)",
+        required: false,
+        max_length: MAX_LINK_TITLE,
+      },
+      {
+        type: Discord.ApplicationCommandOptionType.STRING,
+        name: "link_description",
+        description: "Description for the link preview (defaults to the caption)",
+        required: false,
+        max_length: MAX_LINK_DESCRIPTION,
+      },
+      {
         type: Discord.ApplicationCommandOptionType.ATTACHMENT,
         name: "image",
         description: "The first image (JPEG, PNG or WebP)",
-        required: true,
+        required: false,
       },
       {
         type: Discord.ApplicationCommandOptionType.ATTACHMENT,
@@ -67,8 +99,16 @@ export const post = Ix.global(
         return say("Connect an account first: `/account connect platform:LinkedIn token:…`.")
 
       const text = i.optionValue("text")
+      const rawLink = Option.getOrUndefined(i.optionValueOptional("link"))?.trim()
+      const rawLinkTitle = Option.getOrUndefined(i.optionValueOptional("link_title"))?.trim()
+      const rawLinkDescription = Option.getOrUndefined(
+        i.optionValueOptional("link_description"),
+      )?.trim()
+      if (!rawLink && (rawLinkTitle || rawLinkDescription))
+        return say("Add a link to use the link preview fields.")
+
       const attachmentIds = [
-        i.optionValue("image"),
+        Option.getOrUndefined(i.optionValueOptional("image")),
         Option.getOrUndefined(i.optionValueOptional("image2")),
         Option.getOrUndefined(i.optionValueOptional("image3")),
         Option.getOrUndefined(i.optionValueOptional("image4")),
@@ -77,32 +117,46 @@ export const post = Ix.global(
       const resolved = "resolved" in data ? data.resolved : undefined
       const attachmentsValue =
         resolved && "attachments" in resolved ? resolved.attachments : undefined
-      if (!attachmentsValue) return say("Attach at least one image.")
-      const decoded = decodeAttachments(attachmentsValue)
-      if (decoded._tag === "None") return say("Could not read the image attachments.")
-      const attachments = decoded.value
+      const decoded = attachmentsValue ? decodeAttachments(attachmentsValue) : undefined
+      if (decoded?._tag === "None") return say("Could not read the image attachments.")
+      const attachments: Record<string, Attachment> = decoded?.value ?? {}
       const images = attachmentIds.flatMap((attachmentId) => {
         const image = attachments[attachmentId]
 
         return image ? [image] : []
       })
-      if (images.length === 0) return say("Attach at least one image.")
+      if (attachmentIds.length > 0 && images.length === 0)
+        return say("Could not read the image attachments.")
       for (const image of images) {
         if (!image.content_type || !IMAGE_TYPES.includes(image.content_type))
           return say("Each image must be a JPEG, PNG or WebP file.")
         if (image.size > MAX_IMAGE_BYTES) return say("Each image must be smaller than 8 MB.")
       }
 
+      if (rawLink && images.length > 0) return say("Use either images or a link, not both.")
+      if (rawLink && !platforms.includes("linkedin"))
+        return say("Link posts go to LinkedIn. Connect LinkedIn first.")
+      if (!rawLink && images.length === 0 && !platforms.includes("linkedin"))
+        return say(
+          "Instagram requires at least one image. Connect LinkedIn to publish text-only posts.",
+        )
+
+      const url = rawLink ? parseLinkUrl(rawLink) : undefined
+      if (rawLink && !url) return say("The link must be an http(s) URL under 1024 characters.")
+      const link = url ? linkPreview(url, rawLinkTitle, rawLinkDescription, text) : undefined
+      const available = availablePlatforms(platforms, images.length)
+
       return {
         type: CHANNEL_MESSAGE,
         data: {
           flags: EPHEMERAL,
-          embeds: draftEmbeds(platforms, platforms, {
+          embeds: draftEmbeds(available, available, {
             linkedinText: text,
             instagramText: text,
             images: images.map((image) => ({ url: image.url, altText: undefined })),
+            ...(link ? { link } : {}),
           }),
-          components: draftComponents(platforms, platforms),
+          components: draftComponents(available, available, images.length),
         },
       } as const
     }),

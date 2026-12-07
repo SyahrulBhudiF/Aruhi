@@ -15,9 +15,18 @@ export interface Image {
   readonly altText?: string
 }
 
+/** An article card for platforms that preview a link instead of attaching media. */
+export interface LinkPreview {
+  readonly url: string
+  readonly title: string
+  readonly description?: string
+}
+
 export interface Post {
   readonly text: string
   readonly images: ReadonlyArray<Image>
+  /** Mutually exclusive with images. */
+  readonly link?: LinkPreview
 }
 
 export interface Published {
